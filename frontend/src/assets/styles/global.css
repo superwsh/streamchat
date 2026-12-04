@@ -1,0 +1,63 @@
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; color: var(--text); background: var(--page); }
+button, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+a { color: var(--blue); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button:focus-visible, textarea:focus-visible, a:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+h1, h2, h3, h4, p, figure { margin: 0; }
+ul, ol { margin: 0; padding: 0; }
+svg { flex-shrink: 0; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  min-height: 38px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background-color 150ms, border-color 150ms;
+}
+.button-primary { background: var(--blue); color: var(--surface); box-shadow: 0 2px 4px #2149ce20; }
+.button-primary:hover:enabled { background: var(--blue-hover); }
+.button-primary:disabled { background: #e1e9fb; color: #627aa9; box-shadow: none; }
+.button-outline { border-color: var(--line); background: var(--surface); color: var(--text); }
+.button-outline:hover:enabled { background: var(--blue-light); border-color: #cbd9ff; }
+.button-outline:disabled { opacity: .57; }
+
+.status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: 0 0 auto; }
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  width: max-content;
+  min-height: 22px;
+  border-radius: 20px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.status-idle, .status-pending, .status-skipped, .status-rejected { background: #eef2f7; color: var(--muted); }
+.status-running { background: var(--blue-light); color: var(--blue); }
+.status-completed { background: var(--green-light); color: var(--green); }
+.status-waiting_approval { background: var(--orange-light); color: var(--orange); }
+.status-failed { background: var(--red-light); color: var(--red); }

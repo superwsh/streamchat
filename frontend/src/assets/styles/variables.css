@@ -1,0 +1,29 @@
+:root {
+  font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color-scheme: light;
+  --page: #f4f6fa;
+  --surface: #fff;
+  --surface-muted: #f8f9fc;
+  --text: #17243a;
+  --muted: #596980;
+  --quiet: #65758b;
+  --line: #e2e8f2;
+  --blue: #2b55df;
+  --blue-hover: #2248c4;
+  --blue-light: #edf2ff;
+  --green: #18724f;
+  --green-light: #e9f7ef;
+  --orange: #935308;
+  --orange-light: #fff3dc;
+  --red: #b52f3a;
+  --red-light: #fcecef;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+  --shadow: 0 1px 2px #14274b08, 0 8px 26px #14274b06;
+}

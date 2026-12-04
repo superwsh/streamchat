@@ -1,0 +1,16 @@
+.spinner { animation: spin .9s linear infinite; }
+.streaming-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-inline-start: 2px;
+  vertical-align: text-bottom;
+  background: var(--blue);
+  animation: blink 1s steps(2, start) infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes blink { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .spinner, .streaming-cursor { animation: none; }
+  .button, .step-chevron { transition: none; }
+}
