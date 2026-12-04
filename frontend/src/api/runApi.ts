@@ -92,7 +92,7 @@ function isRunSnapshot(value: unknown): value is RunSnapshot {
     typeof value.status === 'string' && statuses.includes(value.status) &&
     typeof value.current_step === 'string' && steps.includes(value.current_step) &&
     isSearchResults(value.search_results) &&
-    [value.prompt, value.prompt_explanation, value.approval_id, value.final_response, value.error]
+    [value.prompt, value.prompt_explanation, value.approval_id, value.final_response, value.partial_response, value.error]
       .every((field) => field === null || typeof field === 'string') &&
     (value.approval_decision === null ||
       (typeof value.approval_decision === 'string' && decisions.includes(value.approval_decision))) &&
@@ -129,8 +129,23 @@ function runPath(runId: string) {
   return `/api/runs/${encodeURIComponent(runId)}`
 }
 
-export function createRun(message: string, signal: AbortSignal) {
-  return post('/api/runs', { message }, signal)
+export function createRun(message: string, conversationId: string, signal: AbortSignal) {
+  return post('/api/runs', { message, conversation_id: conversationId }, signal)
+}
+
+export async function fetchConversation(conversationId: string, signal: AbortSignal): Promise<RunSnapshot[]> {
+  const querySignal = AbortSignal.any([signal, AbortSignal.timeout(8000)])
+  const response = await request(`/api/conversations/${encodeURIComponent(conversationId)}/runs`, {
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+    signal: querySignal,
+  })
+  const payload: unknown = await response.json().catch(() => null)
+  querySignal.throwIfAborted()
+  if (!Array.isArray(payload) || !payload.every(isRunSnapshot)) {
+    throw new RunProtocolError('Invalid conversation history')
+  }
+  return payload
 }
 
 export function resumeRun(runId: string, approval: ApprovalRequest, signal: AbortSignal) {

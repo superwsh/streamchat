@@ -1,7 +1,7 @@
 import { computed, inject, onMounted, onScopeDispose, provide, ref } from 'vue'
 import type { InjectionKey } from 'vue'
 import { apiBaseUrl, checkHealth, HttpError } from '../api/http'
-import { cancelRun, createRun, fetchRun, replayRun, resumeRun, RunProtocolError } from '../api/runApi'
+import { cancelRun, createRun, fetchConversation, fetchRun, replayRun, resumeRun, RunProtocolError } from '../api/runApi'
 import type { RunEvent } from '../types/events'
 import type { ApprovalRequest, RunSnapshot } from '../types/run'
 import { SseIdleTimeout } from '../utils/sseParser'
@@ -10,30 +10,31 @@ import { useSse } from './useSse'
 import { useWorkflowState } from './useWorkflowState'
 
 const storageKey = `streamchat.runId:${apiBaseUrl}`
+const conversationKey = `streamchat.conversationId:${apiBaseUrl}`
 const restoreInterval = 1500
 const maxSnapshotRetries = 2
 
 type Submission = { message: string; messageId: string } | ApprovalRequest
 
-function savedRunId() {
+function savedId(key: string) {
   try {
-    return localStorage.getItem(storageKey) ?? ''
+    return localStorage.getItem(key) ?? ''
   } catch {
     return ''
   }
 }
 
-function saveRunId(id: string) {
+function saveId(key: string, id: string) {
   try {
-    localStorage.setItem(storageKey, id)
+    localStorage.setItem(key, id)
   } catch {
     // Live runs still work when storage is unavailable.
   }
 }
 
-function forgetRunId(id: string) {
+function forgetId(key: string, id: string) {
   try {
-    if (savedRunId() === id) localStorage.removeItem(storageKey)
+    if (savedId(key) === id) localStorage.removeItem(key)
   } catch {
     // Storage does not control the active view.
   }
@@ -72,6 +73,7 @@ function createAgentRun() {
   let reconnectTimer: number | undefined
   let activeSubmission: Submission | undefined
   let lastSeq = 0
+  let conversationId = savedId(conversationKey)
 
   const awaitingApproval = computed(() => workflow.status.value === 'WAITING_APPROVAL')
   const busy = computed(() => stopping.value || reconnecting.value || (pending.value && !awaitingApproval.value) || workflow.status.value === 'RUNNING')
@@ -122,13 +124,12 @@ function createAgentRun() {
   }
 
   function apply(event: RunEvent, approval?: ApprovalRequest) {
-    const wasCancelled = workflow.status.value === 'CANCELLED'
     workflow.apply(event, approval?.decision)
     const at = new Date(event.timestamp)
 
     switch (event.event) {
       case 'run.started':
-        saveRunId(event.run_id)
+        saveId(storageKey, event.run_id)
         break
       case 'image.started':
         if (approval?.simulate_image_failure) failNextImage.value = false
@@ -151,23 +152,18 @@ function createAgentRun() {
         if (event.data.status === 'REJECTED') chat.setResponse('已拒绝这次提示词，任务已结束。', at)
         break
       case 'run.failed':
-        chat.pauseResponse()
+        chat.appendOutcome(event.data.error, at)
         break
       case 'run.cancelled':
-        if (!wasCancelled) chat.markCancelled(at)
+        chat.appendOutcome('任务已取消。', at)
         break
     }
   }
 
   function applySnapshot(snapshot: RunSnapshot) {
-    const wasCancelled = workflow.status.value === 'CANCELLED'
-    const at = new Date(snapshot.updated_at)
     if (!chat.messages.value.length) chat.beginRun(snapshot.user_input, new Date(snapshot.created_at))
     workflow.restore(snapshot)
-    if (workflow.generatedImage.value) chat.addImage(workflow.generatedImage.value, at)
-    if (snapshot.final_response !== null) chat.setResponse(snapshot.final_response, at)
-    if (snapshot.status === 'REJECTED') chat.setResponse('已拒绝这次提示词，任务已结束。', at)
-    if (snapshot.status === 'CANCELLED' && !wasCancelled) chat.markCancelled(at)
+    chat.restoreResponse(snapshot)
   }
 
   function scheduleSnapshot(resumeInterrupted: boolean, failures: number) {
@@ -197,7 +193,7 @@ function createAgentRun() {
       if (!isCurrent(request)) return
       connection.value = error instanceof HttpError ? 'online' : 'offline'
       if (error instanceof HttpError && error.status === 404) {
-        forgetRunId(id)
+        forgetId(storageKey, id)
         workflow.reset()
         syncState.value = 'idle'
         connectionError.value = '服务端找不到此任务，可以创建新任务。'
@@ -222,6 +218,36 @@ function createAgentRun() {
     }
   }
 
+  async function queryConversation() {
+    if (!conversationId || pending.value) return
+    const request = beginRequest()
+    syncState.value = 'checking'
+    connectionError.value = ''
+    try {
+      const runs = await fetchConversation(conversationId, request.signal)
+      if (!isCurrent(request)) return
+      chat.restoreConversation(runs)
+      const latest = runs.at(-1)
+      if (latest) {
+        workflow.restore(latest)
+        saveId(storageKey, latest.run_id)
+      } else {
+        forgetId(storageKey, savedId(storageKey))
+        workflow.reset()
+      }
+      connection.value = 'online'
+      syncState.value = 'idle'
+      if (latest?.status === 'RUNNING') scheduleSnapshot(false, 0)
+    } catch (error) {
+      if (!isCurrent(request)) return
+      connection.value = error instanceof HttpError ? 'online' : 'offline'
+      syncState.value = 'retry'
+      connectionError.value = `无法加载对话历史。 ${requestError(error)}`
+    } finally {
+      endRequest(request)
+    }
+  }
+
   async function consume(input: Submission, replay = false) {
     const request = beginRequest()
     const approval = 'decision' in input ? input : undefined
@@ -233,7 +259,7 @@ function createAgentRun() {
       const response = replay
         ? await replayRun(workflow.runId.value, lastSeq, request.signal)
         : 'message' in input
-          ? await createRun(input.message, request.signal)
+          ? await createRun(input.message, conversationId, request.signal)
           : await resumeRun(workflow.runId.value, input, request.signal)
       if (!isCurrent(request)) return
       connection.value = 'online'
@@ -303,7 +329,11 @@ function createAgentRun() {
     const text = message.trim()
     if (!text || pending.value || busy.value || awaitingApproval.value) return
 
-    forgetRunId(workflow.runId.value)
+    if (!conversationId) {
+      conversationId = crypto.randomUUID()
+      saveId(conversationKey, conversationId)
+    }
+    forgetId(storageKey, workflow.runId.value)
     workflow.reset()
     lastSeq = 0
     chat.draft.value = ''
@@ -357,7 +387,9 @@ function createAgentRun() {
     if (!canReset.value) return
 
     cancelRequest()
-    forgetRunId(workflow.runId.value)
+    forgetId(storageKey, workflow.runId.value)
+    forgetId(conversationKey, conversationId)
+    conversationId = ''
     approvalError.value = ''
     connectionError.value = ''
     workflow.reset()
@@ -366,7 +398,11 @@ function createAgentRun() {
   }
 
   onMounted(async () => {
-    const id = savedRunId()
+    if (conversationId) {
+      await queryConversation()
+      return
+    }
+    const id = savedId(storageKey)
     if (id) {
       workflow.runId.value = id
       await queryRun()
@@ -386,7 +422,8 @@ function createAgentRun() {
 
   return {
     chat, workflow, busy, awaitingApproval, approvalBlocked, pendingDecision, approvalError, connectionError,
-    connection, syncing, canRetrySync, canReset, send, approve, newRun, refreshRun: () => queryRun(),
+    connection, syncing, canRetrySync, canReset, send, approve, newRun,
+    refreshRun: () => workflow.runId.value ? queryRun() : queryConversation(),
     canDisconnect, disconnect, reconnecting, failNextImage, approving, canResend, resend, canCancel, cancel, stopping,
   }
 }

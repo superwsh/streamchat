@@ -1,5 +1,7 @@
 import { ref } from 'vue'
+import { toGeneratedImage } from '../api/imageApi'
 import type { ChatEntry, GeneratedImage } from '../types/agent'
+import type { RunSnapshot } from '../types/run'
 
 export function useChatState() {
   const draft = ref('')
@@ -44,10 +46,28 @@ export function useChatState() {
     if (message) message.streaming = false
   }
 
-  function markCancelled(at: Date) {
+  function appendOutcome(text: string, at: Date) {
     const message = response(at)
-    message.text = message.text ? `${message.text}\n\n任务已取消。` : '任务已取消。'
+    message.text = [message.text, text].filter(Boolean).join('\n\n')
     message.streaming = false
+  }
+
+  function restoreResponse(snapshot: RunSnapshot) {
+    const at = new Date(snapshot.updated_at)
+    if (snapshot.generated_image) addImage(toGeneratedImage(snapshot.generated_image), at)
+    const outcome = snapshot.status === 'CANCELLED' ? '任务已取消。'
+      : snapshot.status === 'REJECTED' ? '已拒绝这次提示词，任务已结束。'
+        : snapshot.status === 'FAILED' ? snapshot.error || '任务执行失败。' : ''
+    const text = [snapshot.final_response ?? snapshot.partial_response, outcome].filter(Boolean).join('\n\n')
+    if (text) setResponse(text, at)
+  }
+
+  function restoreConversation(runs: RunSnapshot[]) {
+    reset()
+    for (const run of runs) {
+      beginRun(run.user_input, new Date(run.created_at))
+      restoreResponse(run)
+    }
   }
 
   function beginRun(text: string, at: Date) {
@@ -68,6 +88,7 @@ export function useChatState() {
   }
 
   return {
-    draft, messages, beginRun, restoreDraft, addImage, startResponse, appendText, setResponse, pauseResponse, markCancelled, reset,
+    draft, messages, beginRun, restoreDraft, addImage, startResponse, appendText, setResponse, pauseResponse,
+    appendOutcome, restoreResponse, restoreConversation, reset,
   }
 }

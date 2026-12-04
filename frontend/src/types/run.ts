@@ -30,6 +30,7 @@ export interface RunSnapshot {
   approval_decision: ApprovalRequest['decision'] | null
   generated_image: ImagePayload | null
   final_response: string | null
+  partial_response: string | null
   error: string | null
   created_at: string
   updated_at: string

@@ -1,5 +1,6 @@
 import asyncio
 import json
+from uuid import uuid4
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from xml.etree import ElementTree as ET
@@ -70,6 +71,38 @@ def test_create_sse_and_waiting_snapshot(client):
     assert run["generated_image"] is None
     assert run["final_response"] is None
     assert run["error"] is None
+
+
+def test_conversation_returns_finished_turns_and_current_turn(client):
+    conversation = str(uuid4())
+    other = str(uuid4())
+
+    def start(message, conversation_id):
+        events = parse_events(client.post(
+            "/api/runs", json={"message": message, "conversation_id": conversation_id}
+        ))
+        return events[0]["run_id"]
+
+    first = start("已完成的用户消息", conversation)
+    client.post(f"/api/runs/{first}/resume", json={"decision": "approve"}).raise_for_status()
+    second = start("已拒绝的用户消息", conversation)
+    client.post(f"/api/runs/{second}/resume", json={"decision": "reject"}).raise_for_status()
+    outsider = start("另一个会话", other)
+    third = start("当前待审批消息", conversation)
+
+    response = client.get(f"/api/conversations/{conversation}/runs")
+    response.raise_for_status()
+    runs = response.json()
+    assert [run["run_id"] for run in runs] == [first, second, third]
+    assert [run["status"] for run in runs] == ["COMPLETED", "REJECTED", "WAITING_APPROVAL"]
+    assert [run["user_input"] for run in runs] == ["已完成的用户消息", "已拒绝的用户消息", "当前待审批消息"]
+    assert runs[0]["generated_image"]["image_url"]
+    assert runs[0]["final_response"]
+    assert runs[0]["partial_response"] is None
+    assert runs[2]["approval_id"]
+    assert [run["run_id"] for run in client.get(f"/api/conversations/{other}/runs").json()] == [outsider]
+    assert client.get(f"/api/conversations/{uuid4()}/runs").json() == []
+    assert client.get("/api/conversations/invalid/runs").status_code == 422
 
 
 @pytest.mark.parametrize("decision", ["approve", "edit_approve"])

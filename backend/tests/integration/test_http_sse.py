@@ -102,6 +102,7 @@ def test_sse_event_order_over_real_http(live_client, monkeypatch, decision):
                     streaming_run = live_client.get(url).json()
                     assert streaming_run["status"] == "RUNNING"
                     assert streaming_run["final_response"] is None
+                    assert streaming_run["partial_response"].startswith(frame["data"]["delta"])
 
     names = [event["event"] for event in events]
     assert all(event["run_id"] == run_id for event in events)

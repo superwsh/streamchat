@@ -73,8 +73,12 @@ class RunRecord:
     generated_image: GeneratedImage | None = None
     final_response: str | None = None
     error: str | None = None
+    conversation_id: str | None = None
+    partial_response: str | None = None
 
     @classmethod
-    def create(cls, run_id: str, thread_id: str, user_input: str) -> "RunRecord":
+    def create(
+        cls, run_id: str, thread_id: str, user_input: str, *, conversation_id: str | None = None
+    ) -> "RunRecord":
         now = datetime.now(UTC)
-        return cls(run_id, thread_id, user_input, now, now)
+        return cls(run_id, thread_id, user_input, now, now, conversation_id=conversation_id)

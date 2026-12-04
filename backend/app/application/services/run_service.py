@@ -32,8 +32,8 @@ class RunService:
         self._streams: dict[str, RunEventStream] = {}
         self._tasks: dict[str, tuple[asyncio.Task[None], Event]] = {}
 
-    def start(self, message: str) -> RunEventStream:
-        run = RunRecord.create(uuid4().hex, uuid4().hex, message)
+    def start(self, message: str, *, conversation_id: str | None = None) -> RunEventStream:
+        run = RunRecord.create(uuid4().hex, uuid4().hex, message, conversation_id=conversation_id)
         self._repository.add(run)
         events = RunEventStream()
         self._streams[run.run_id] = events
@@ -56,6 +56,9 @@ class RunService:
 
     def get(self, run_id: str) -> RunRecord:
         return self._repository.get(run_id)
+
+    def list_conversation(self, conversation_id: str) -> list[RunRecord]:
+        return self._repository.list_conversation(conversation_id)
 
     async def cancel(self, run_id: str) -> RunRecord:
         run = self.get(run_id)
@@ -159,11 +162,14 @@ class RunService:
             elif state["status"] in ("COMPLETED", "REJECTED"):
                 status = state["status"]
                 if status == "COMPLETED":
+                    partial_response = ""
                     for delta in event_adapter.message_deltas(run_id, state["final_response"]):
+                        partial_response += str(delta.data["delta"])
+                        self._repository.update(run_id, partial_response=partial_response)
                         events.publish(delta)
                         await asyncio.sleep(_MESSAGE_DELTA_INTERVAL)
                         check_cancelled()
-                self._repository.update(run_id, status=status, **fields)
+                self._repository.update(run_id, status=status, partial_response=None, **fields)
                 if status == "COMPLETED":
                     events.publish(BusinessEvent.create(
                         "message.completed", run_id, text=state["final_response"]

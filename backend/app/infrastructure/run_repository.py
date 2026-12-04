@@ -20,6 +20,10 @@ class RunRepository:
         with self._lock:
             return self._find(run_id)
 
+    def list_conversation(self, conversation_id: str) -> list[RunRecord]:
+        with self._lock:
+            return [run for run in self._runs.values() if run.conversation_id == conversation_id]
+
     def claim_resume(self, run_id: str) -> RunRecord:
         with self._lock:
             run = self._find(run_id)

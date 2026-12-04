@@ -42,7 +42,8 @@ def _stream(events: RunEventStream, after: int) -> StreamingResponse:
 
 @router.post("", response_class=StreamingResponse, responses=_SSE_RESPONSE)
 async def create_run(body: CreateRunRequest, service: RunServiceDep) -> StreamingResponse:
-    return _stream(service.start(body.message), 0)
+    conversation_id = str(body.conversation_id) if body.conversation_id else None
+    return _stream(service.start(body.message, conversation_id=conversation_id), 0)
 
 
 @router.post("/{run_id}/resume", response_class=StreamingResponse, responses=_SSE_RESPONSE)

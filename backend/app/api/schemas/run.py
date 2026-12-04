@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import UUID4, BaseModel, ConfigDict
 
 from app.core.enums import ApprovalDecision, RunStatus
 from app.models.run import ApprovalInput, NonBlankText
@@ -10,6 +10,7 @@ class CreateRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     message: NonBlankText
+    conversation_id: UUID4 | None = None
 
 
 class ResumeRunRequest(ApprovalInput):
@@ -45,6 +46,7 @@ class RunResponse(BaseModel):
     approval_decision: ApprovalDecision | None
     generated_image: ImageResponse | None
     final_response: str | None
+    partial_response: str | None
     error: str | None
     created_at: datetime
     updated_at: datetime

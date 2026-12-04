@@ -16,6 +16,8 @@
 `message` 为非空白文本，可包含中文、换行和可用于 SVG 的字符。到达审批节点后，
 服务保存 checkpoint，发送 `approval.required` 并关闭本次流。
 
+可选字段 `conversation_id` 接收客户端生成的 UUID v4。同一会话的各轮创建请求使用相同的 ID。
+
 ### POST /api/runs/{run_id}/resume
 
 提交同一个 `run_id` 和以下 JSON 请求体之一。
@@ -37,6 +39,11 @@
 ```
 
 ## 查询
+
+### GET /api/conversations/{conversation_id}/runs
+
+返回按创建顺序排列的任务快照数组，包含已完成、失败、拒绝、取消和正在进行的轮次。
+格式与单任务查询一致。尚无任务的会话返回空数组。对话历史保存在当前后端进程内。
 
 ### POST /api/runs/{run_id}/cancel
 
@@ -65,6 +72,7 @@
 | `approval_id`、`approval_decision` | 已发出审批的标识和已应用的审批决定。 |
 | `generated_image` | 图片元数据，含 `image_id`、`image_url`、`prompt`、`mime_type`、`width`、`height`。 |
 | `final_response`、`error` | 完整回复和可公开的错误信息。 |
+| `partial_response` | 已发送但尚未完成的回复，供刷新恢复。回复完成后，完整文本由 `final_response` 返回。 |
 | `created_at`、`updated_at` | UTC ISO 8601 时间。 |
 
 执行中尚未产生的可选结果字段为 `null`。流内终态事件发送前，对应的查询状态已更新。
