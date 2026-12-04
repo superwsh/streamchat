@@ -1,0 +1,126 @@
+import asyncio
+import logging
+import re
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
+
+from app.infrastructure import event_adapter
+from app.infrastructure.run_repository import RunRepository
+from app.models.event import BusinessEvent
+from app.models.run import ApprovalInput, RunRecord
+from app.workflow.state import AgentState, RunFields
+
+logger = logging.getLogger(__name__)
+
+EventQueue = asyncio.Queue[BusinessEvent | None]
+
+
+class RunService:
+    def __init__(self, graph: CompiledStateGraph, output_dir: Path) -> None:
+        self._graph = graph
+        self._output_dir = output_dir.resolve()
+        self._repository = RunRepository()
+        self._workers: set[asyncio.Task[None]] = set()
+
+    def start(self, message: str) -> EventQueue:
+        run = RunRecord.create(uuid4().hex, uuid4().hex, message)
+        self._repository.add(run)
+        events: EventQueue = asyncio.Queue()
+        events.put_nowait(BusinessEvent.create("run.started", run.run_id, status=run.status))
+        self._launch(run, {"run_id": run.run_id, "user_input": run.user_input}, events)
+        return events
+
+    def resume(self, run_id: str, approval: ApprovalInput) -> EventQueue:
+        run = self._repository.claim_resume(run_id)
+        events: EventQueue = asyncio.Queue()
+        self._launch(run, Command(resume=approval.model_dump()), events)
+        return events
+
+    def get(self, run_id: str) -> RunRecord:
+        return self._repository.get(run_id)
+
+    def image_path(self, image_id: str) -> Path | None:
+        if not re.fullmatch(r"[a-f0-9]{32}", image_id):
+            return None
+        path = self._output_dir / f"{image_id}.svg"
+        return path if not path.is_symlink() and path.is_file() else None
+
+    async def close(self) -> None:
+        await asyncio.gather(*self._workers)
+
+    def _launch(self, run: RunRecord, graph_input: RunFields | Command, events: EventQueue) -> None:
+        # 客户端断开只结束 SSE 订阅，已接受的工作由应用继续完成。
+        worker = asyncio.create_task(self._execute(run, graph_input, events))
+        self._workers.add(worker)
+        worker.add_done_callback(self._workers.discard)
+
+    async def _execute(
+        self, run: RunRecord, graph_input: RunFields | Command, events: EventQueue
+    ) -> None:
+        run_id = run.run_id
+        config = {"configurable": {"thread_id": run.thread_id}}
+        try:
+            async for chunk in self._graph.astream(
+                graph_input,
+                config=config,
+                stream_mode=["tasks", "updates"],
+                version="v2",
+                durability="sync",
+            ):
+                if chunk["type"] == "tasks" and "input" in chunk["data"]:
+                    node = chunk["data"]["name"]
+                    self._repository.update(run_id, current_step=node)
+                    if event := event_adapter.node_started(run_id, node):
+                        events.put_nowait(event)
+                elif chunk["type"] == "updates":
+                    for node, update in chunk["data"].items():
+                        if node.startswith("__"):
+                            continue
+                        fields = self._progress_fields(update)
+                        if fields:
+                            self._repository.update(run_id, **fields)
+                        if event := event_adapter.node_updated(run_id, node, update):
+                            events.put_nowait(event)
+
+            snapshot = await self._graph.aget_state(config)
+            state = snapshot.values
+            fields = self._progress_fields(state)
+            if snapshot.interrupts:
+                payload = snapshot.interrupts[0].value
+                self._repository.update(
+                    run_id, status="WAITING_APPROVAL", approval_id=payload["approval_id"], **fields
+                )
+                events.put_nowait(BusinessEvent.create("approval.required", run_id, **payload))
+            elif state["status"] == "FAILED":
+                self._fail(run_id, events, "SVG_GENERATION_FAILED", state["error"])
+            elif state["status"] in ("COMPLETED", "REJECTED"):
+                status = state["status"]
+                self._repository.update(run_id, status=status, **fields)
+                if status == "COMPLETED":
+                    for event in event_adapter.message_events(run_id, state["final_response"]):
+                        events.put_nowait(event)
+                events.put_nowait(BusinessEvent.create("run.completed", run_id, status=status))
+            else:
+                raise RuntimeError("工作流结束时未返回审批中断或终态")
+        except Exception:
+            logger.exception("工作流执行失败 run_id=%s", run_id)
+            self._fail(run_id, events, "WORKFLOW_FAILED", "工作流执行失败")
+        finally:
+            events.put_nowait(None)
+
+    @staticmethod
+    def _progress_fields(state: AgentState) -> dict[str, Any]:
+        keys = ("search_results", "prompt", "prompt_explanation", "approval_decision", "final_response")
+        fields = {key: state[key] for key in keys if key in state}
+        if "generated_image" in state:
+            fields["generated_image"] = event_adapter.public_image(state["generated_image"])
+        return fields
+
+    def _fail(self, run_id: str, events: EventQueue, code: str, message: str) -> None:
+        self._repository.update(run_id, status="FAILED", error=message)
+        events.put_nowait(BusinessEvent.create("error", run_id, code=code, message=message))
+        events.put_nowait(BusinessEvent.create("run.failed", run_id, status="FAILED", error=message))
