@@ -73,6 +73,7 @@ export function decodeRunEvent(frame: SseFrame): RunEvent {
 
   if (!isRecord(payload) || payload.event !== frame.event ||
       typeof payload.run_id !== 'string' || !payload.run_id ||
+      typeof payload.seq !== 'number' || !Number.isSafeInteger(payload.seq) || payload.seq < 1 ||
       typeof payload.timestamp !== 'number' || !Number.isFinite(new Date(payload.timestamp).getTime()) ||
       !isRecord(payload.data) || !validEventData(frame.event, payload.data)) {
     throw new RunProtocolError('Invalid SSE event')
@@ -99,7 +100,7 @@ function isRunSnapshot(value: unknown): value is RunSnapshot {
       .every((field) => typeof field === 'string' && Number.isFinite(Date.parse(field)))
 }
 
-async function post(path: string, body: object, signal: AbortSignal) {
+async function streamRequest(path: string, init: RequestInit, signal: AbortSignal) {
   const connection = new AbortController()
   const timer = window.setTimeout(() => {
     connection.abort(new DOMException('SSE response headers timed out', 'TimeoutError'))
@@ -107,14 +108,20 @@ async function post(path: string, body: object, signal: AbortSignal) {
 
   try {
     return await request(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify(body),
+      ...init,
       signal: AbortSignal.any([signal, connection.signal]),
     })
   } finally {
     window.clearTimeout(timer)
   }
+}
+
+function post(path: string, body: object, signal: AbortSignal) {
+  return streamRequest(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify(body),
+  }, signal)
 }
 
 function runPath(runId: string) {
@@ -127,6 +134,13 @@ export function createRun(message: string, signal: AbortSignal) {
 
 export function resumeRun(runId: string, approval: ApprovalRequest, signal: AbortSignal) {
   return post(`${runPath(runId)}/resume`, approval, signal)
+}
+
+export function replayRun(runId: string, after: number, signal: AbortSignal) {
+  return streamRequest(`${runPath(runId)}/events?after=${after}`, {
+    headers: { Accept: 'text/event-stream' },
+    cache: 'no-store',
+  }, signal)
 }
 
 export async function fetchRun(runId: string, signal: AbortSignal) {

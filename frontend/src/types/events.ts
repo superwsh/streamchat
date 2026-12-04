@@ -21,6 +21,7 @@ export type RunEvent = {
   [Name in keyof EventData]: {
     event: Name
     run_id: string
+    seq: number
     timestamp: number
     data: EventData[Name]
   }

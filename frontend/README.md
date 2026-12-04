@@ -32,7 +32,7 @@ npm run build
 
 ### 恢复边界
 
-当前后端通过任务快照提供恢复，暂未提供 SSE 事件补发。断流时可以恢复已持久在服务进程中的进度、图像和完整回复。首次取得 `run_id` 前断开时，前端缺少查询所需的任务标识。任务和审批检查点随当前后端进程结束而失效。
+调试面板使用 `GET /api/runs/{run_id}/events?after={seq}` 补发。页面刷新和意外断线时使用任务快照恢复。首次取得 `run_id` 前断开时，前端缺少查询所需的任务标识。任务、事件历史和审批检查点随当前后端进程结束而失效。
 
 参见 [HTTP API](../backend/docs/api.md) 和 [SSE 协议](../backend/docs/sse.md)。
 
@@ -62,3 +62,9 @@ npm run build
 `src/mocks/future-city.png` 是第一阶段的静态演示资产，由内置 ImageGen 生成。生成时使用的提示词如下。
 
 > Create a wide landscape cinematic photorealistic concept-art image for an Agent Workflow dashboard mock generated-image result. A futuristic metropolitan city at dusk, establishing view down a broad avenues from slightly elevated street level. Elegant dense glass skyscrapers with richly detailed layered architecture, subtle warm lights in windows, reflective wet pavement, a few understated aerial transit vehicles, dramatic warm peach sunset at the central vanishing point and lavender-blue atmosphere above. Tasteful violet-blue and amber contrasts with realistic global illumination, architectural visualization, editorial color grade, strong horizontal composition. Full bleed, 16:9 landscape, important details centered so it crops to 2.55:1. No text, no labels, no frames, no typography, no logos, no watermarks.
+
+## 对话标题栏调试控件
+
+- **断开连接**在收到当前流的事件后可用。点击后关闭前端 SSE 连接，3 秒后从最后处理的序号继续接收。
+- **生图失败**会让下一次通过审批的生图返回模拟失败，开始生图时开关自动关闭。拒绝审批会保留开关。
+- **再发一次**将最近的用户消息重新发送到当前对话，保留已有消息并创建新的后端任务。

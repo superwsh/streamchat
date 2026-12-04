@@ -4,9 +4,10 @@ export type ServerRunStatus = 'RUNNING' | 'WAITING_APPROVAL' | 'COMPLETED' | 'RE
 export type RunStatus = 'IDLE' | ServerRunStatus
 export type BackendStep = 'search' | 'prompt' | 'approval' | 'generate_image' | 'final_response'
 
-export type ApprovalRequest =
+export type ApprovalRequest = (
   | { decision: 'approve' | 'reject'; edited_prompt: null }
   | { decision: 'edit_approve'; edited_prompt: string }
+) & { simulate_image_failure?: boolean }
 
 export interface ImagePayload {
   image_id: string

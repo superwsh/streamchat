@@ -127,6 +127,22 @@ def test_reject_closes_sse_with_rejected_status(client, tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+def test_simulated_image_failure_is_scoped_to_approved_run(client, tmp_path):
+    run_id, _ = create_run(client)
+    response = client.post(
+        f"/api/runs/{run_id}/resume", json={"decision": "approve", "simulate_image_failure": True}
+    )
+    events = parse_events(response)
+    assert [event["event"] for event in events] == ["image.started", "error", "run.failed"]
+    assert events[1]["data"]["message"] == "调试模拟：生图失败"
+    assert client.get(f"/api/runs/{run_id}").json()["status"] == "FAILED"
+    assert not list(tmp_path.glob("*.svg"))
+
+    next_id, _ = create_run(client)
+    normal = client.post(f"/api/runs/{next_id}/resume", json={"decision": "approve"})
+    assert parse_events(normal)[-1]["data"]["status"] == "COMPLETED"
+
+
 def test_errors_before_streaming_and_health(client):
     assert client.get("/health").json() == {"status": "ok"}
     assert client.post("/api/runs", json={"message": "   "}).status_code == 422

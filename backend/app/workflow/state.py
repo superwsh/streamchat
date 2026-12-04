@@ -14,6 +14,7 @@ class AgentState(RunFields):
     prompt: NotRequired[str]
     prompt_explanation: NotRequired[str]
     approval_decision: NotRequired[ApprovalDecision]
+    simulate_image_failure: NotRequired[bool]
     generated_image: NotRequired[GeneratedImage]
     final_response: NotRequired[str]
     status: NotRequired[RunStatus]

@@ -31,6 +31,7 @@ class ApprovalInput(BaseModel):
 
     decision: ApprovalDecision
     edited_prompt: NonBlankText | None = None
+    simulate_image_failure: bool = False
 
     @model_validator(mode="after")
     def require_edited_prompt(self) -> "ApprovalInput":

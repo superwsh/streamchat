@@ -60,7 +60,11 @@ def approval_node(state: AgentState) -> dict[str, object]:
     if approval.decision == "reject":
         return {"approval_decision": "reject", "status": "REJECTED"}
 
-    update: dict[str, object] = {"approval_decision": approval.decision, "status": "RUNNING"}
+    update: dict[str, object] = {
+        "approval_decision": approval.decision,
+        "status": "RUNNING",
+        "simulate_image_failure": approval.simulate_image_failure,
+    }
     if approval.decision == "edit_approve":
         update["prompt"] = approval.edited_prompt
     return update
@@ -69,6 +73,8 @@ def approval_node(state: AgentState) -> dict[str, object]:
 def generate_image_node(state: AgentState, *, generator: SvgGenerator) -> dict[str, object]:
     if "generated_image" in state:
         return {}
+    if state.get("simulate_image_failure"):
+        return {"status": "FAILED", "error": "调试模拟：生图失败"}
 
     try:
         image = generator.generate(state["run_id"], state["prompt"])

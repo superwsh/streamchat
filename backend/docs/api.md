@@ -26,6 +26,9 @@
 | `{"decision":"edit_approve","edited_prompt":"雨夜中的未来城市"}` | 使用提交的非空白提示词生成图片。 |
 | `{"decision":"reject"}` | 将状态置为 `REJECTED` 并结束任务。 |
 
+调试时可在通过审批的请求中添加 `"simulate_image_failure": true`。该任务进入生图节点后
+会发出模拟失败事件；其他任务使用各自的审批参数。
+
 服务在接受恢复前原子读取和更新任务状态。只有处于 `WAITING_APPROVAL` 的任务可以
 开始恢复，接受后立即转为 `RUNNING`。并发提交或重复确认返回 `409`，响应格式如下。
 
