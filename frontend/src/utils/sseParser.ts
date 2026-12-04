@@ -3,10 +3,17 @@ export interface SseFrame {
   data: string
 }
 
+export class SseIdleTimeout extends Error {
+  constructor() {
+    super('SSE stream stopped sending data')
+  }
+}
+
 /** Decode SSE lines independently of the boundaries of the HTTP body chunks. */
 export async function* parseSse(
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
+  idleTimeout = 45000,
 ): AsyncGenerator<SseFrame> {
   const reader = body.getReader()
   const decoder = new TextDecoder('utf-8', { fatal: true })
@@ -18,12 +25,21 @@ export async function* parseSse(
   let data: string[] = []
   let skipLf = false
   let ended = false
+  let timedOut = false
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
 
   try {
     while (!ended) {
       signal.throwIfAborted()
+      // Heartbeat bytes keep the same deadline alive as business frames.
+      idleTimer = setTimeout(() => {
+        timedOut = true
+        cancelReader()
+      }, idleTimeout)
       const chunk = await reader.read()
+      clearTimeout(idleTimer)
       signal.throwIfAborted()
+      if (timedOut) throw new SseIdleTimeout()
       ended = chunk.done === true
       const text = decoder.decode(chunk.value, { stream: !ended })
       let start = 0
@@ -65,6 +81,7 @@ export async function* parseSse(
       line += text.slice(start)
     }
   } finally {
+    clearTimeout(idleTimer)
     signal.removeEventListener('abort', cancelReader)
     if (!ended) cancelReader()
     reader.releaseLock()

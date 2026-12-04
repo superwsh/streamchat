@@ -110,7 +110,7 @@ export function useWorkflowState() {
       case 'run.failed':
         status.value = event.data.status
         error.value = event.data.error
-        setStep(currentStep.value, 'FAILED', '任务执行失败', at)
+        setStep(currentStep.value, 'FAILED', event.data.error, at)
         break
     }
   }
@@ -144,7 +144,7 @@ export function useWorkflowState() {
     for (const [position, step] of steps.value.entries()) {
       const { done, summary } = outcomes[position]!
       if (position === index && snapshot.status === 'FAILED') {
-        setStep(step.id, 'FAILED', '任务执行失败', at)
+        setStep(step.id, 'FAILED', snapshot.error || '任务执行失败', at)
       } else if (done) {
         setStep(step.id, 'COMPLETED', summary, position === index ? at : undefined)
       } else if (position === index && snapshot.status === 'RUNNING') {

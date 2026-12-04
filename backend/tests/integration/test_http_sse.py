@@ -87,8 +87,19 @@ def test_sse_event_order_over_real_http(live_client, monkeypatch, decision):
         expected_prompt = "雨 <霓虹> & 倒影\r\n🏙️"
         body["edited_prompt"] = expected_prompt
 
+    events = []
+    delta_times = []
     with live_client.stream("POST", f"{url}/resume", json=body) as response:
-        events = [frame for frame in frames(response) if isinstance(frame, dict)]
+        for frame in frames(response):
+            if not isinstance(frame, dict):
+                continue
+            events.append(frame)
+            if frame["event"] == "message.delta":
+                delta_times.append(monotonic())
+                if len(delta_times) == 1:
+                    streaming_run = live_client.get(url).json()
+                    assert streaming_run["status"] == "RUNNING"
+                    assert streaming_run["final_response"] is None
 
     names = [event["event"] for event in events]
     assert all(event["run_id"] == run_id for event in events)
@@ -106,6 +117,7 @@ def test_sse_event_order_over_real_http(live_client, monkeypatch, decision):
     else:
         assert names[:3] == ["image.started", "image.completed", "message.started"]
         assert len(names[3:-2]) > 1
+        assert delta_times[-1] - delta_times[0] >= 0.1
         assert set(names[3:-2]) == {"message.delta"}
         assert names[-2:] == ["message.completed", "run.completed"]
         assert run["status"] == "COMPLETED"

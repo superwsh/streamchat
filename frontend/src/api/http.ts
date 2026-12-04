@@ -25,3 +25,12 @@ export async function request(path: string, init: RequestInit) {
   init.signal?.throwIfAborted()
   throw new HttpError(response.status, body?.detail)
 }
+
+export async function checkHealth(signal: AbortSignal) {
+  const response = await request('/health', {
+    cache: 'no-store',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+  })
+  const payload = await response.json()
+  return payload?.status === 'ok'
+}

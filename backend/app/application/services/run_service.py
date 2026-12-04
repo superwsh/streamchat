@@ -17,6 +17,7 @@ from app.workflow.state import AgentState, RunFields
 logger = logging.getLogger(__name__)
 
 EventQueue = asyncio.Queue[BusinessEvent | None]
+_MESSAGE_DELTA_INTERVAL = 0.06
 
 
 class RunService:
@@ -81,6 +82,8 @@ class RunService:
                         if node.startswith("__"):
                             continue
                         fields = self._progress_fields(update)
+                        # 查询快照在回复流结束时才公开完整文本。
+                        fields.pop("final_response", None)
                         if fields:
                             self._repository.update(run_id, **fields)
                         if event := event_adapter.node_updated(run_id, node, update):
@@ -110,10 +113,15 @@ class RunService:
                 self._fail(run_id, events, "SVG_GENERATION_FAILED", state["error"], **fields)
             elif state["status"] in ("COMPLETED", "REJECTED"):
                 status = state["status"]
+                if status == "COMPLETED":
+                    for delta in event_adapter.message_deltas(run_id, state["final_response"]):
+                        events.put_nowait(delta)
+                        await asyncio.sleep(_MESSAGE_DELTA_INTERVAL)
                 self._repository.update(run_id, status=status, **fields)
                 if status == "COMPLETED":
-                    for event in event_adapter.message_events(run_id, state["final_response"]):
-                        events.put_nowait(event)
+                    events.put_nowait(BusinessEvent.create(
+                        "message.completed", run_id, text=state["final_response"]
+                    ))
                 events.put_nowait(BusinessEvent.create("run.completed", run_id, status=status))
             else:
                 raise RuntimeError("工作流结束时未返回审批中断或终态")

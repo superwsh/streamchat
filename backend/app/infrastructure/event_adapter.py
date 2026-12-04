@@ -38,9 +38,8 @@ def node_updated(run_id: str, node: str, update: Mapping[str, Any]) -> BusinessE
     return None
 
 
-def message_events(run_id: str, text: str) -> Iterator[BusinessEvent]:
+def message_deltas(run_id: str, text: str) -> Iterator[BusinessEvent]:
     # 提示词很长时也保持有限数量的事件。
-    chunk_size = max(16, (len(text) + 31) // 32)
+    chunk_size = max(6, (len(text) + 31) // 32)
     for start in range(0, len(text), chunk_size):
         yield BusinessEvent.create("message.delta", run_id, delta=text[start : start + chunk_size])
-    yield BusinessEvent.create("message.completed", run_id, text=text)

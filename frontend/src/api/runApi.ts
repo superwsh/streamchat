@@ -99,13 +99,22 @@ function isRunSnapshot(value: unknown): value is RunSnapshot {
       .every((field) => typeof field === 'string' && Number.isFinite(Date.parse(field)))
 }
 
-function post(path: string, body: object, signal: AbortSignal) {
-  return request(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-    body: JSON.stringify(body),
-    signal,
-  })
+async function post(path: string, body: object, signal: AbortSignal) {
+  const connection = new AbortController()
+  const timer = window.setTimeout(() => {
+    connection.abort(new DOMException('SSE response headers timed out', 'TimeoutError'))
+  }, 12000)
+
+  try {
+    return await request(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.any([signal, connection.signal]),
+    })
+  } finally {
+    window.clearTimeout(timer)
+  }
 }
 
 function runPath(runId: string) {
@@ -121,13 +130,14 @@ export function resumeRun(runId: string, approval: ApprovalRequest, signal: Abor
 }
 
 export async function fetchRun(runId: string, signal: AbortSignal) {
+  const querySignal = AbortSignal.any([signal, AbortSignal.timeout(8000)])
   const response = await request(runPath(runId), {
     headers: { Accept: 'application/json' },
     cache: 'no-store',
-    signal,
+    signal: querySignal,
   })
   const payload: unknown = await response.json().catch(() => null)
-  signal.throwIfAborted()
+  querySignal.throwIfAborted()
   if (!isRunSnapshot(payload) || payload.run_id !== runId) {
     throw new RunProtocolError('Invalid run snapshot')
   }

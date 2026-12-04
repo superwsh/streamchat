@@ -19,7 +19,8 @@ export function useChatState() {
   }
 
   function addImage(image: GeneratedImage, at: Date) {
-    response(at).image = image
+    const message = response(at)
+    if (message.image?.url !== image.url) message.image = image
   }
 
   function appendText(text: string, at: Date) {
@@ -46,7 +47,12 @@ export function useChatState() {
   function beginRun(text: string, at: Date) {
     pauseResponse()
     responseId = undefined
-    addMessage('user', text, at)
+    return addMessage('user', text, at)
+  }
+
+  function restoreDraft(messageId: string, text: string) {
+    if (messages.value.at(-1)?.id === messageId) messages.value.pop()
+    draft.value = text
   }
 
   function reset() {
@@ -55,5 +61,7 @@ export function useChatState() {
     responseId = undefined
   }
 
-  return { draft, messages, beginRun, addImage, startResponse, appendText, setResponse, pauseResponse, reset }
+  return {
+    draft, messages, beginRun, restoreDraft, addImage, startResponse, appendText, setResponse, pauseResponse, reset,
+  }
 }
