@@ -33,7 +33,8 @@ export interface GeneratedImage {
   name: string
   alt: string
   prompt: string
-  isDemo: boolean
+  width: number
+  height: number
 }
 
 export interface ChatEntry {

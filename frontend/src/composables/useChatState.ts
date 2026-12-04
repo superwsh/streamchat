@@ -4,7 +4,7 @@ import type { ChatEntry, GeneratedImage } from '../types/agent'
 export function useChatState() {
   const draft = ref('')
   const messages = ref<ChatEntry[]>([])
-  const streamingId = ref<string>()
+  let responseId: string | undefined
   let nextId = 0
 
   function addMessage(role: ChatEntry['role'], text: string, at: Date) {
@@ -14,8 +14,8 @@ export function useChatState() {
   }
 
   function response(at: Date) {
-    streamingId.value ??= addMessage('agent', '', at)
-    return messages.value.find((message) => message.id === streamingId.value)!
+    responseId ??= addMessage('agent', '', at)
+    return messages.value.find((message) => message.id === responseId)!
   }
 
   function addImage(image: GeneratedImage, at: Date) {
@@ -28,17 +28,32 @@ export function useChatState() {
     message.streaming = true
   }
 
-  function finishResponse() {
-    const message = messages.value.find((entry) => entry.id === streamingId.value)
+  function startResponse(at: Date) {
+    response(at).streaming = true
+  }
+
+  function setResponse(text: string, at: Date) {
+    const message = response(at)
+    message.text = text
+    message.streaming = false
+  }
+
+  function pauseResponse() {
+    const message = messages.value.find((entry) => entry.id === responseId)
     if (message) message.streaming = false
-    streamingId.value = undefined
+  }
+
+  function beginRun(text: string, at: Date) {
+    pauseResponse()
+    responseId = undefined
+    addMessage('user', text, at)
   }
 
   function reset() {
     draft.value = ''
     messages.value = []
-    streamingId.value = undefined
+    responseId = undefined
   }
 
-  return { draft, messages, addMessage, addImage, appendText, finishResponse, reset }
+  return { draft, messages, beginRun, addImage, startResponse, appendText, setResponse, pauseResponse, reset }
 }

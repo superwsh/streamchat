@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { FlaskConical, RotateCcw } from 'lucide-vue-next'
+import { Play } from 'lucide-vue-next'
 import ChatContainer from '../chat/ChatContainer.vue'
 import WorkflowPanel from './WorkflowPanel.vue'
 import AppHeader from './AppHeader.vue'
 import { useAgentRun } from '../../composables/useAgentRun'
-import { demoMessage, suggestions } from '../../mocks/demoRun'
+import { EXAMPLE_REQUESTS } from '../../utils/constants'
 
-const { busy, canReset, send } = useAgentRun()
+const { busy, awaitingApproval, send } = useAgentRun()
 </script>
 
 <template>
@@ -14,17 +14,16 @@ const { busy, canReset, send } = useAgentRun()
   <main class="page-width workspace">
     <section class="workspace-heading" aria-labelledby="workspace-title">
       <div>
-        <div class="mode-label"><FlaskConical :size="14" aria-hidden="true" />本地演示</div>
         <h1 id="workspace-title">Agent 工作台</h1>
         <p>从创作需求到生成图像，查看 Agent 的每一步。</p>
       </div>
-      <button class="button button-outline replay" type="button" :disabled="busy || !canReset" @click="send(demoMessage)">
-        <RotateCcw :size="15" aria-hidden="true" />运行示例
+      <button class="button button-outline replay" type="button" :disabled="busy || awaitingApproval" @click="send(EXAMPLE_REQUESTS[0].message)">
+        <Play :size="15" aria-hidden="true" />运行示例
       </button>
     </section>
 
     <div class="workspace-grid">
-      <ChatContainer :suggestions="suggestions" />
+      <ChatContainer :suggestions="EXAMPLE_REQUESTS" />
       <WorkflowPanel />
     </div>
   </main>

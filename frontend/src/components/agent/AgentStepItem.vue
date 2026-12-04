@@ -10,7 +10,7 @@ const open = ref(Boolean(props.initiallyOpen) || props.step.status === 'WAITING_
 const icons = { search: Search, prompt: FileText, confirm: ShieldCheck, generate: Image, final: MessageSquare }
 
 watch(() => props.step.status, (status) => {
-  if (status === 'WAITING_APPROVAL' || (props.step.id === 'search' && status === 'RUNNING')) open.value = true
+  if (status === 'WAITING_APPROVAL' || (props.step.id === 'search' && (status === 'RUNNING' || status === 'COMPLETED'))) open.value = true
   if (props.step.id === 'confirm' && status === 'COMPLETED') open.value = false
 })
 </script>

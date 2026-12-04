@@ -6,7 +6,7 @@ import GeneratedImageCard from './GeneratedImageCard.vue'
 import PromptCard from './PromptCard.vue'
 import SearchResultCard from './SearchResultCard.vue'
 
-const { workflow: { steps, runId, searchResults, prompt, generatedImage, status }, chat: { messages } } = useAgentRun()
+const { workflow: { steps, runId, searchResults, prompt, approvalId, generatedImage, finalResponse } } = useAgentRun()
 </script>
 
 <template>
@@ -19,9 +19,9 @@ const { workflow: { steps, runId, searchResults, prompt, generatedImage, status 
     >
       <SearchResultCard v-if="step.id === 'search' && searchResults.length" :results="searchResults" />
       <PromptCard v-else-if="step.id === 'prompt' && prompt" :prompt="prompt" />
-      <ApprovalCard v-else-if="step.id === 'confirm' && step.status === 'WAITING_APPROVAL' && prompt" :prompt="prompt" />
+      <ApprovalCard v-else-if="step.id === 'confirm' && step.status === 'WAITING_APPROVAL' && approvalId && prompt" :key="approvalId" :prompt="prompt" />
       <GeneratedImageCard v-else-if="step.id === 'generate' && generatedImage" :image="generatedImage" />
-      <p v-else-if="step.id === 'final' && status === 'COMPLETED'" class="timeline-note">{{ messages.at(-1)?.text }}</p>
+      <p v-else-if="step.id === 'final' && finalResponse !== undefined" class="timeline-note">{{ finalResponse }}</p>
       <p v-else class="timeline-note">{{ step.summary || '此步骤尚未执行。' }}</p>
     </AgentStepItem>
   </ol>

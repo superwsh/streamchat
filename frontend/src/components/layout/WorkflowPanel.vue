@@ -4,7 +4,10 @@ import { useAgentRun } from '../../composables/useAgentRun'
 import { RUN_LABELS } from '../../utils/constants'
 import AgentStepTimeline from '../agent/AgentStepTimeline.vue'
 
-const { workflow: { completedCount, status, steps } } = useAgentRun()
+const {
+  workflow: { completedCount, status, steps, error },
+  connectionError, needsSync, pending, refreshRun,
+} = useAgentRun()
 </script>
 
 <template>
@@ -23,6 +26,13 @@ const { workflow: { completedCount, status, steps } } = useAgentRun()
     </header>
 
     <div class="workflow-content">
+      <div v-if="connectionError || error" class="workflow-error">
+        <p v-if="connectionError" role="status">{{ connectionError }}</p>
+        <p v-if="error" role="alert">{{ error }}</p>
+        <button v-if="needsSync" class="button button-outline" type="button" :disabled="pending" @click="refreshRun">
+          重新查询
+        </button>
+      </div>
       <div class="progress-summary">
         <span>任务进度</span>
         <span><strong>{{ completedCount }}</strong> / {{ steps.length }} 步</span>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowUpRight, Bot } from 'lucide-vue-next'
 
-defineProps<{ suggestions: { title: string; message: string }[] }>()
+defineProps<{ suggestions: readonly { title: string; message: string }[] }>()
 defineEmits<{ select: [message: string] }>()
 </script>
 

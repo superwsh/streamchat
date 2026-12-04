@@ -4,7 +4,7 @@ import { useAgentRun } from '../../composables/useAgentRun'
 import ChatMessage from './ChatMessage.vue'
 import WelcomeScreen from './WelcomeScreen.vue'
 
-defineProps<{ suggestions: { title: string; message: string }[] }>()
+defineProps<{ suggestions: readonly { title: string; message: string }[] }>()
 
 const { chat: { messages, draft }, awaitingApproval } = useAgentRun()
 const scroller = ref<HTMLElement>()
@@ -18,6 +18,7 @@ function openApproval(event: MouseEvent) {
   const trigger = document.getElementById('step-trigger-confirm')
   if (!trigger) return
   event.preventDefault()
+  if (trigger.getAttribute('aria-expanded') === 'false') trigger.click()
   trigger.focus({ preventScroll: true })
   trigger.scrollIntoView({ block: 'nearest' })
 }

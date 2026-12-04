@@ -4,7 +4,7 @@ import { useAgentRun } from '../../composables/useAgentRun'
 import ChatInput from './ChatInput.vue'
 import ChatMessageList from './ChatMessageList.vue'
 
-defineProps<{ suggestions: { title: string; message: string }[] }>()
+defineProps<{ suggestions: readonly { title: string; message: string }[] }>()
 const { chat: { messages } } = useAgentRun()
 </script>
 

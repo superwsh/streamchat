@@ -1,125 +1,284 @@
-import { computed, inject, onScopeDispose, provide, ref } from 'vue'
+import { computed, inject, onMounted, onScopeDispose, provide, ref } from 'vue'
 import type { InjectionKey } from 'vue'
-import type { RunApi } from '../api/runApi'
-import type { RunUpdate } from '../types/events'
-import type { ApprovalRequest } from '../types/run'
+import { apiBaseUrl, HttpError } from '../api/http'
+import { createRun, fetchRun, resumeRun, RunProtocolError } from '../api/runApi'
+import type { RunEvent } from '../types/events'
+import type { ApprovalRequest, RunSnapshot } from '../types/run'
 import { useChatState } from './useChatState'
+import { useSse } from './useSse'
 import { useWorkflowState } from './useWorkflowState'
 
-function createAgentRun(api: RunApi, initialMessage: string, initialUpdates: RunUpdate[]) {
+const storageKey = `streamchat.runId:${apiBaseUrl}`
+const restoreInterval = 1500
+
+function savedRunId() {
+  try {
+    return localStorage.getItem(storageKey) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function saveRunId(id: string) {
+  try {
+    localStorage.setItem(storageKey, id)
+  } catch {
+    // Live runs still work when storage is unavailable.
+  }
+}
+
+function forgetRunId(id: string) {
+  try {
+    if (savedRunId() === id) localStorage.removeItem(storageKey)
+  } catch {
+    // Storage does not control the active view.
+  }
+}
+
+function requestError(error: unknown) {
+  if (error instanceof HttpError && error.status === 422) {
+    return '输入未通过服务端验证，请检查文本后重试。'
+  }
+  if (error instanceof RunProtocolError) return '无法读取服务端返回的任务数据。'
+  if (error instanceof HttpError) return `服务端请求失败（HTTP ${error.status}）。`
+  return '无法连接后端，请检查服务是否已启动。'
+}
+
+function createAgentRun() {
   const chat = useChatState()
   const workflow = useWorkflowState()
+  const sse = useSse()
+  const pending = ref(false)
   const approving = ref(false)
   const approvalError = ref('')
+  const connectionError = ref('')
+  const connection = ref<'idle' | 'online' | 'offline'>('idle')
+  const needsSync = ref(false)
   let controller: AbortController | undefined
-  let runNumber = 0
+  let pollTimer: number | undefined
 
-  const busy = computed(() => workflow.status.value === 'RUNNING')
   const awaitingApproval = computed(() => workflow.status.value === 'WAITING_APPROVAL')
-  const canReset = computed(() => !awaitingApproval.value && !approving.value)
+  const busy = computed(() => (pending.value && !awaitingApproval.value) || workflow.status.value === 'RUNNING')
+  const canReset = computed(() => !approving.value && (!awaitingApproval.value || needsSync.value))
+  const approvalBlocked = computed(() => pending.value || needsSync.value)
 
-  function startRun(message: string, at: Date) {
-    workflow.reset()
-    workflow.runId.value = `RUN-${String(++runNumber).padStart(3, '0')}`
-    workflow.status.value = 'RUNNING'
-    chat.addMessage('user', message, at)
+  function beginRequest() {
+    window.clearTimeout(pollTimer)
+    const request = new AbortController()
+    controller = request
+    pending.value = true
+    return request
   }
 
-  function apply(update: RunUpdate, at = new Date()) {
-    workflow.apply(update, at)
+  function isCurrent(request: AbortController) {
+    return controller === request && !request.signal.aborted
+  }
 
-    switch (update.kind) {
-      case 'status':
-        if (update.status !== 'WAITING_APPROVAL') approving.value = false
+  function endRequest(request: AbortController) {
+    if (!isCurrent(request)) return
+    controller = undefined
+    pending.value = false
+    approving.value = false
+  }
+
+  function cancelRequest() {
+    window.clearTimeout(pollTimer)
+    controller?.abort()
+    controller = undefined
+    pending.value = false
+    approving.value = false
+  }
+
+  function apply(event: RunEvent, approval?: ApprovalRequest) {
+    workflow.apply(event, approval?.decision)
+    const at = new Date(event.timestamp)
+
+    switch (event.event) {
+      case 'run.started':
+        saveRunId(event.run_id)
         break
-      case 'message':
-        chat.addMessage('agent', update.text, at)
+      case 'image.started':
+        approving.value = false
         break
-      case 'text':
-        chat.appendText(update.text, at)
+      case 'image.completed':
+        if (workflow.generatedImage.value) chat.addImage(workflow.generatedImage.value, at)
         break
-      case 'text-complete':
-        chat.finishResponse()
+      case 'message.started':
+        chat.startResponse(at)
         break
-      case 'image':
-        chat.addImage(update.image, at)
+      case 'message.delta':
+        chat.appendText(event.data.delta, at)
+        break
+      case 'message.completed':
+        chat.setResponse(event.data.text, at)
+        break
+      case 'run.completed':
+        chat.pauseResponse()
+        if (event.data.status === 'REJECTED') chat.setResponse('已拒绝这次提示词，任务已结束。', at)
+        break
+      case 'run.failed':
+        chat.pauseResponse()
         break
     }
   }
 
-  const demoTime = new Date()
-  demoTime.setHours(10, 42, 0, 0)
-  startRun(initialMessage, demoTime)
-  for (const update of initialUpdates) apply(update, demoTime)
+  function applySnapshot(snapshot: RunSnapshot) {
+    const at = new Date(snapshot.updated_at)
+    if (!chat.messages.value.length) chat.beginRun(snapshot.user_input, new Date(snapshot.created_at))
+    workflow.restore(snapshot)
+    if (workflow.generatedImage.value) chat.addImage(workflow.generatedImage.value, at)
+    if (snapshot.final_response !== null) chat.setResponse(snapshot.final_response, at)
+    if (snapshot.status === 'REJECTED') chat.setResponse('已拒绝这次提示词，任务已结束。', at)
+  }
 
-  async function consume(source: (signal: AbortSignal) => AsyncIterable<RunUpdate>, isApproval = false) {
-    const request = new AbortController()
-    controller = request
-
+  async function syncSnapshot(request: AbortController, resumeInterrupted = false) {
+    const id = workflow.runId.value
     try {
-      for await (const update of source(request.signal)) {
-        if (request.signal.aborted) break
-        apply(update)
+      const snapshot = await fetchRun(id, request.signal)
+      if (!isCurrent(request)) return
+
+      applySnapshot(snapshot)
+      needsSync.value = false
+      connectionError.value = ''
+      approvalError.value = resumeInterrupted && snapshot.status === 'WAITING_APPROVAL'
+        ? '服务端仍在等待确认，请重试。'
+        : ''
+      connection.value = 'online'
+
+      if (snapshot.status === 'RUNNING') {
+        pollTimer = window.setTimeout(() => { void refreshRun() }, restoreInterval)
       }
-    } catch {
-      if (request.signal.aborted) return
-      if (isApproval && awaitingApproval.value) {
-        approvalError.value = '提交确认失败，请重试。'
+    } catch (error) {
+      if (!isCurrent(request)) return
+      connection.value = error instanceof HttpError ? 'online' : 'offline'
+      if (error instanceof HttpError && error.status === 404) {
+        forgetRunId(id)
+        workflow.reset()
+        needsSync.value = false
+        connectionError.value = '服务端找不到此任务，可以创建新任务。'
         return
       }
+      needsSync.value = true
+      connectionError.value = `任务状态暂时无法确认。${requestError(error)}`
+    }
+  }
 
-      const currentStep = workflow.steps.value.find((step) => step.status === 'RUNNING')
-      if (currentStep) apply({ kind: 'step', id: currentStep.id, status: 'FAILED', summary: '任务执行失败' })
-      workflow.status.value = 'FAILED'
-      chat.finishResponse()
-      chat.addMessage('agent', '任务执行失败。你可以重新发送需求再试一次。', new Date())
+  async function refreshRun() {
+    if (!workflow.runId.value || pending.value) return
+    const request = beginRequest()
+    try {
+      await syncSnapshot(request)
     } finally {
-      if (controller === request) {
-        controller = undefined
-        approving.value = false
+      endRequest(request)
+    }
+  }
+
+  async function consume(input: string | ApprovalRequest) {
+    const request = beginRequest()
+    const approval = typeof input === 'string' ? undefined : input
+    let reachedBoundary = false
+
+    try {
+      const response = typeof input === 'string'
+        ? await createRun(input, request.signal)
+        : await resumeRun(workflow.runId.value, input, request.signal)
+      if (!isCurrent(request)) return
+      connection.value = 'online'
+
+      for await (const event of sse.read(response, request.signal)) {
+        if (!isCurrent(request)) return
+        const id = workflow.runId.value
+        if (id ? event.run_id !== id || event.event === 'run.started' : event.event !== 'run.started') {
+          throw new RunProtocolError('Unexpected SSE run ID or start event')
+        }
+
+        apply(event, approval)
+        if (event.event === 'approval.required' || event.event === 'run.completed' || event.event === 'run.failed') {
+          reachedBoundary = true
+          break
+        }
       }
+
+      if (!reachedBoundary) throw new RunProtocolError('SSE disconnected before a workflow boundary')
+    } catch (error) {
+      if (!isCurrent(request)) return
+      chat.pauseResponse()
+
+      if (approval && error instanceof HttpError && error.status === 422) {
+        connection.value = 'online'
+        approvalError.value = requestError(error)
+      } else if (workflow.runId.value) {
+        needsSync.value = true
+        connectionError.value = '正在查询服务端保存的任务状态…'
+        await syncSnapshot(request, Boolean(approval))
+      } else {
+        connection.value = error instanceof HttpError ? 'online' : 'offline'
+        connectionError.value = error instanceof HttpError
+          ? requestError(error)
+          : `未能取得任务 ID。${requestError(error)}`
+        if (typeof input === 'string') chat.draft.value = input
+      }
+    } finally {
+      endRequest(request)
     }
   }
 
   async function send(message: string) {
     const text = message.trim()
-    if (!text || busy.value || awaitingApproval.value || approving.value) return
+    if (!text || pending.value || busy.value || awaitingApproval.value) return
 
+    forgetRunId(workflow.runId.value)
+    workflow.reset()
     chat.draft.value = ''
+    chat.beginRun(text, new Date())
     approvalError.value = ''
-    startRun(text, new Date())
-    await consume((signal) => api.createRun(text, signal))
+    connectionError.value = ''
+    needsSync.value = false
+
+    await consume(text)
   }
 
   async function approve(approval: ApprovalRequest) {
-    const prompt = workflow.prompt.value
-    if (!prompt || !awaitingApproval.value || approving.value) return
+    const id = workflow.runId.value
+    if (!id || !workflow.approvalId.value || !awaitingApproval.value || approvalBlocked.value) return
     if (approval.decision === 'edit_approve' && !approval.edited_prompt.trim()) return
 
     approving.value = true
     approvalError.value = ''
-    await consume((signal) => api.resumeRun(approval, prompt, signal), true)
+    await consume(approval)
   }
 
   function newRun() {
     if (!canReset.value) return
 
-    controller?.abort()
-    controller = undefined
+    cancelRequest()
+    forgetRunId(workflow.runId.value)
     approvalError.value = ''
+    connectionError.value = ''
+    needsSync.value = false
     workflow.reset()
     chat.reset()
   }
 
-  onScopeDispose(() => controller?.abort())
+  onMounted(() => {
+    const id = savedRunId()
+    if (id) {
+      workflow.runId.value = id
+      void refreshRun()
+    }
+  })
+  onScopeDispose(cancelRequest)
 
-  return { chat, workflow, busy, awaitingApproval, approving, approvalError, canReset, send, approve, newRun }
+  return {
+    chat, workflow, busy, awaitingApproval, approvalBlocked, approving, approvalError, connectionError,
+    connection, pending, needsSync, canReset, send, approve, newRun, refreshRun,
+  }
 }
 
 const agentRunKey: InjectionKey<ReturnType<typeof createAgentRun>> = Symbol('agent workflow')
 
-export function provideAgentRun(api: RunApi, initialMessage: string, initialUpdates: RunUpdate[]) {
-  provide(agentRunKey, createAgentRun(api, initialMessage, initialUpdates))
+export function provideAgentRun() {
+  provide(agentRunKey, createAgentRun())
 }
 
 export function useAgentRun() {
