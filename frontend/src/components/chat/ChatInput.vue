@@ -5,7 +5,7 @@ import { useAgentRun } from '../../composables/useAgentRun'
 
 const {
   chat: { draft }, workflow: { error }, busy, awaitingApproval, syncing, canRetrySync,
-  connectionError, send, refreshRun,
+  connectionError, send, refreshRun, canCancel, cancel, stopping,
 } = useAgentRun()
 const blocked = computed(() => busy.value || awaitingApproval.value)
 
@@ -49,10 +49,13 @@ async function openApproval() {
         v-model="draft"
         rows="2"
         aria-label="输入图像创作需求"
-        :placeholder="awaitingApproval ? '请先在执行流程中确认提示词' : '描述你想生成的图像…'"
-        :disabled="blocked"
+        :placeholder="canCancel ? '输入新提示词后，可点击「再发一次」' : '描述你想生成的图像…'"
+        :disabled="stopping"
         @keydown.enter="handleEnter"
       ></textarea>
+      <button v-if="canCancel || stopping" class="button button-outline" type="button" :disabled="stopping" @click="cancel">
+        {{ stopping ? '取消中…' : '取消' }}
+      </button>
       <button class="button button-primary send-button" type="submit" :disabled="blocked || !draft.trim()" aria-label="发送消息">
         <LoaderCircle v-if="busy" class="spinner" :size="19" aria-hidden="true" />
         <ArrowUp v-else :size="20" aria-hidden="true" />

@@ -1,7 +1,7 @@
 import { computed, inject, onMounted, onScopeDispose, provide, ref } from 'vue'
 import type { InjectionKey } from 'vue'
 import { apiBaseUrl, checkHealth, HttpError } from '../api/http'
-import { createRun, fetchRun, replayRun, resumeRun, RunProtocolError } from '../api/runApi'
+import { cancelRun, createRun, fetchRun, replayRun, resumeRun, RunProtocolError } from '../api/runApi'
 import type { RunEvent } from '../types/events'
 import type { ApprovalRequest, RunSnapshot } from '../types/run'
 import { SseIdleTimeout } from '../utils/sseParser'
@@ -56,6 +56,7 @@ function createAgentRun() {
   const workflow = useWorkflowState()
   const sse = useSse()
   const pending = ref(false)
+  const stopping = ref(false)
   const failNextImage = ref(false)
   const reconnecting = ref(false)
   const streamActive = ref(false)
@@ -73,14 +74,17 @@ function createAgentRun() {
   let lastSeq = 0
 
   const awaitingApproval = computed(() => workflow.status.value === 'WAITING_APPROVAL')
-  const busy = computed(() => reconnecting.value || (pending.value && !awaitingApproval.value) || workflow.status.value === 'RUNNING')
+  const busy = computed(() => stopping.value || reconnecting.value || (pending.value && !awaitingApproval.value) || workflow.status.value === 'RUNNING')
   const syncing = computed(() => syncState.value === 'checking' || syncState.value === 'polling')
   const canRetrySync = computed(() => syncState.value === 'retry')
-  const canReset = computed(() => !approving.value && (!awaitingApproval.value || canRetrySync.value))
-  const approvalBlocked = computed(() => reconnecting.value || pending.value || syncState.value !== 'idle')
-  const canDisconnect = computed(() => streamActive.value && !reconnecting.value && Boolean(workflow.runId.value))
+  const canReset = computed(() => !stopping.value && !approving.value && (!awaitingApproval.value || canRetrySync.value))
+  const approvalBlocked = computed(() => stopping.value || reconnecting.value || pending.value || syncState.value !== 'idle')
+  const canDisconnect = computed(() => !stopping.value && streamActive.value && !reconnecting.value && Boolean(workflow.runId.value))
+  const activeRun = computed(() => Boolean(workflow.runId.value) &&
+    (workflow.status.value === 'RUNNING' || awaitingApproval.value))
+  const canCancel = computed(() => activeRun.value && !stopping.value)
   const lastMessage = computed(() => chat.messages.value.filter((entry) => entry.role === 'user').at(-1)?.text)
-  const canResend = computed(() => Boolean(lastMessage.value) && !busy.value && !pending.value && !awaitingApproval.value)
+  const canResend = computed(() => Boolean(lastMessage.value) && !stopping.value && (activeRun.value || !pending.value))
 
   function beginRequest() {
     healthProbe.abort()
@@ -118,6 +122,7 @@ function createAgentRun() {
   }
 
   function apply(event: RunEvent, approval?: ApprovalRequest) {
+    const wasCancelled = workflow.status.value === 'CANCELLED'
     workflow.apply(event, approval?.decision)
     const at = new Date(event.timestamp)
 
@@ -148,16 +153,21 @@ function createAgentRun() {
       case 'run.failed':
         chat.pauseResponse()
         break
+      case 'run.cancelled':
+        if (!wasCancelled) chat.markCancelled(at)
+        break
     }
   }
 
   function applySnapshot(snapshot: RunSnapshot) {
+    const wasCancelled = workflow.status.value === 'CANCELLED'
     const at = new Date(snapshot.updated_at)
     if (!chat.messages.value.length) chat.beginRun(snapshot.user_input, new Date(snapshot.created_at))
     workflow.restore(snapshot)
     if (workflow.generatedImage.value) chat.addImage(workflow.generatedImage.value, at)
     if (snapshot.final_response !== null) chat.setResponse(snapshot.final_response, at)
     if (snapshot.status === 'REJECTED') chat.setResponse('已拒绝这次提示词，任务已结束。', at)
+    if (snapshot.status === 'CANCELLED' && !wasCancelled) chat.markCancelled(at)
   }
 
   function scheduleSnapshot(resumeInterrupted: boolean, failures: number) {
@@ -245,7 +255,8 @@ function createAgentRun() {
         lastSeq = event.seq
         appliedEvent = true
         streamActive.value = true
-        if (event.event === 'approval.required' || event.event === 'run.completed' || event.event === 'run.failed') {
+        if (event.event === 'approval.required' || event.event === 'run.completed' ||
+            event.event === 'run.failed' || event.event === 'run.cancelled') {
           reachedBoundary = true
           break
         }
@@ -316,8 +327,30 @@ function createAgentRun() {
       : approval)
   }
 
-  function resend() {
-    if (canResend.value && lastMessage.value) void send(lastMessage.value)
+  async function cancel() {
+    if (!canCancel.value) return false
+    stopping.value = true
+    try {
+      const snapshot = await cancelRun(workflow.runId.value)
+      cancelRequest()
+      applySnapshot(snapshot)
+      connectionError.value = ''
+      approvalError.value = ''
+      connection.value = 'online'
+      return true
+    } catch (error) {
+      connectionError.value = `取消请求未确认。${requestError(error)}`
+      return false
+    } finally {
+      stopping.value = false
+    }
+  }
+
+  async function resend() {
+    const message = chat.draft.value.trim() || lastMessage.value
+    if (!canResend.value || !message) return
+    if (activeRun.value && !await cancel()) return
+    await send(message)
   }
 
   function newRun() {
@@ -354,7 +387,7 @@ function createAgentRun() {
   return {
     chat, workflow, busy, awaitingApproval, approvalBlocked, pendingDecision, approvalError, connectionError,
     connection, syncing, canRetrySync, canReset, send, approve, newRun, refreshRun: () => queryRun(),
-    canDisconnect, disconnect, reconnecting, failNextImage, approving, canResend, resend,
+    canDisconnect, disconnect, reconnecting, failNextImage, approving, canResend, resend, canCancel, cancel, stopping,
   }
 }
 

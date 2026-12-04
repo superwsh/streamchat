@@ -1,8 +1,9 @@
 import logging
-from time import sleep
 from xml.etree.ElementTree import ParseError
 
 from langgraph.types import interrupt
+
+from app.core.cancellation import check_cancelled, interruptible_sleep as sleep
 
 from app.infrastructure.svg_generator import SvgGenerator
 from app.models.run import ApprovalInput, RunInput, SearchResult
@@ -13,9 +14,11 @@ logger = logging.getLogger(__name__)
 
 
 def search_node(state: AgentState, *, delay: float) -> dict[str, object]:
+    check_cancelled()
     request = RunInput(run_id=state["run_id"], user_input=state["user_input"])
     logger.info("开始模拟搜索 run_id=%s", request.run_id)
     sleep(delay)
+    check_cancelled()
     results: list[SearchResult] = [
         {
             "title": "构图参考",
@@ -37,6 +40,7 @@ def search_node(state: AgentState, *, delay: float) -> dict[str, object]:
 
 
 def prompt_node(state: AgentState) -> dict[str, object]:
+    check_cancelled()
     prompt, explanation = build_prompt(state["user_input"], state["search_results"])
     logger.info("提示词已生成，等待审批 run_id=%s", state["run_id"])
     return {
@@ -47,6 +51,7 @@ def prompt_node(state: AgentState) -> dict[str, object]:
 
 
 def approval_node(state: AgentState) -> dict[str, object]:
+    check_cancelled()
     # 恢复时会重进本节点，interrupt 前只读取已经保存的状态。
     approval: ApprovalInput = interrupt(
         {
@@ -71,6 +76,7 @@ def approval_node(state: AgentState) -> dict[str, object]:
 
 
 def generate_image_node(state: AgentState, *, generator: SvgGenerator) -> dict[str, object]:
+    check_cancelled()
     if "generated_image" in state:
         return {}
     if state.get("simulate_image_failure"):
@@ -86,6 +92,7 @@ def generate_image_node(state: AgentState, *, generator: SvgGenerator) -> dict[s
 
 
 def final_response_node(state: AgentState) -> dict[str, object]:
+    check_cancelled()
     logger.info("工作流已完成 run_id=%s", state["run_id"])
     return {
         "final_response": f"图片已经生成完成，本次使用的提示词是：{state['generated_image']['prompt']}",

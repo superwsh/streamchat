@@ -44,6 +44,12 @@ export function useChatState() {
     if (message) message.streaming = false
   }
 
+  function markCancelled(at: Date) {
+    const message = response(at)
+    message.text = message.text ? `${message.text}\n\n任务已取消。` : '任务已取消。'
+    message.streaming = false
+  }
+
   function beginRun(text: string, at: Date) {
     pauseResponse()
     responseId = undefined
@@ -62,6 +68,6 @@ export function useChatState() {
   }
 
   return {
-    draft, messages, beginRun, restoreDraft, addImage, startResponse, appendText, setResponse, pauseResponse, reset,
+    draft, messages, beginRun, restoreDraft, addImage, startResponse, appendText, setResponse, pauseResponse, markCancelled, reset,
   }
 }

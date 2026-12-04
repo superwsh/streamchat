@@ -58,6 +58,7 @@ function validEventData(event: string, data: Record<string, unknown>) {
     case 'message.completed': return typeof data.text === 'string'
     case 'run.completed': return data.status === 'COMPLETED' || data.status === 'REJECTED'
     case 'run.failed': return data.status === 'FAILED' && typeof data.error === 'string'
+    case 'run.cancelled': return data.status === 'CANCELLED'
     case 'error': return typeof data.code === 'string' && typeof data.message === 'string'
     default: return false
   }
@@ -81,7 +82,7 @@ export function decodeRunEvent(frame: SseFrame): RunEvent {
   return payload as RunEvent
 }
 
-const statuses = ['RUNNING', 'WAITING_APPROVAL', 'COMPLETED', 'REJECTED', 'FAILED']
+const statuses = ['RUNNING', 'WAITING_APPROVAL', 'COMPLETED', 'REJECTED', 'FAILED', 'CANCELLED']
 const steps = ['search', 'prompt', 'approval', 'generate_image', 'final_response']
 const decisions = ['approve', 'edit_approve', 'reject']
 
@@ -141,6 +142,18 @@ export function replayRun(runId: string, after: number, signal: AbortSignal) {
     headers: { Accept: 'text/event-stream' },
     cache: 'no-store',
   }, signal)
+}
+
+export async function cancelRun(runId: string) {
+  const response = await request(`${runPath(runId)}/cancel`, {
+    method: 'POST',
+    signal: AbortSignal.timeout(12000),
+  })
+  const payload: unknown = await response.json()
+  if (!isRunSnapshot(payload) || payload.run_id !== runId) {
+    throw new RunProtocolError('Invalid cancellation snapshot')
+  }
+  return payload
 }
 
 export async function fetchRun(runId: string, signal: AbortSignal) {

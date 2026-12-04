@@ -15,6 +15,7 @@ EventName = Literal[
     "message.completed",
     "run.completed",
     "run.failed",
+    "run.cancelled",
     "error",
 ]
 

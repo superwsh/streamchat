@@ -4,11 +4,11 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from textwrap import wrap
 from threading import Lock
-from time import sleep
 from uuid import NAMESPACE_URL, uuid5
 from weakref import WeakValueDictionary
 from xml.etree import ElementTree as ET
 
+from app.core.cancellation import check_cancelled, interruptible_sleep as sleep
 from app.models.run import GeneratedImage, validate_text
 
 _SVG_NS = "http://www.w3.org/2000/svg"
@@ -96,6 +96,7 @@ class SvgGenerator:
             with NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as temporary:
                 temporary_path = Path(temporary.name)
                 temporary.write(data)
+            check_cancelled()
             temporary_path.replace(path)
         finally:
             if temporary_path is not None:

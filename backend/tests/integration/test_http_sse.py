@@ -224,3 +224,53 @@ def test_reconnect_replays_then_follows_live_events(live_client, monkeypatch):
         assert live_client.get("/api/runs/missing/events").status_code == 404
     finally:
         release.set()
+
+
+@pytest.mark.parametrize("stage", ["search", "generate_image"])
+def test_cancel_interrupts_active_delay_and_next_run_starts_fresh(live_client, tmp_path, monkeypatch, stage):
+    if stage == "search":
+        original_delay = nodes.sleep
+        delays = iter((4, 0))
+        monkeypatch.setattr(nodes, "sleep", lambda _: original_delay(next(delays)))
+        path = "/api/runs"
+        body = {"message": "old prompt"}
+        boundary = "search.started"
+    else:
+        original_delay = svg_generator.sleep
+        monkeypatch.setattr(svg_generator, "sleep", lambda _: original_delay(4))
+        run_id, _ = create_run(live_client, "old prompt")
+        path = f"/api/runs/{run_id}/resume"
+        body = {"decision": "approve"}
+        boundary = "image.started"
+
+    with live_client.stream("POST", path, json=body) as response:
+        events = frames(response)
+        event = next(event for event in events if isinstance(event, dict) and event["event"] == boundary)
+        run_id = event["run_id"]
+        run_path = f"/api/runs/{run_id}"
+        start = monotonic()
+        cancelled = live_client.post(f"{run_path}/cancel")
+        assert monotonic() - start < 3
+        assert cancelled.status_code == 200
+        assert cancelled.json()["status"] == "CANCELLED"
+        tail = list(events)
+        assert [event["event"] for event in tail] == ["run.cancelled"]
+        assert tail[0]["seq"] == event["seq"] + 1
+
+    assert live_client.post(f"{run_path}/resume", json={"decision": "approve"}).status_code == 409
+    assert live_client.post(f"{run_path}/cancel").json()["status"] == "CANCELLED"
+    assert not list(tmp_path.glob("*.svg"))
+    replacement, approval = create_run(live_client, "replacement prompt")
+    assert replacement != run_id
+    assert "replacement prompt" in approval["prompt"]
+    assert "old prompt" not in approval["prompt"]
+
+
+def test_cancel_waiting_approval_is_replayable(live_client):
+    run_id, _ = create_run(live_client, "pause then cancel")
+    run_path = f"/api/runs/{run_id}"
+    assert live_client.post(f"{run_path}/cancel").json()["status"] == "CANCELLED"
+    assert live_client.post(f"{run_path}/resume", json={"decision": "approve"}).status_code == 409
+    (event,) = list(frames(live_client.get(f"{run_path}/events?after=5")))
+    assert event["event"] == "run.cancelled"
+    assert event["seq"] == 6

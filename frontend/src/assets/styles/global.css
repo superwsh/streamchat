@@ -56,7 +56,7 @@ svg { flex-shrink: 0; }
   font-weight: 650;
   white-space: nowrap;
 }
-.status-idle, .status-pending, .status-skipped, .status-rejected { background: #eef2f7; color: var(--muted); }
+.status-idle, .status-pending, .status-skipped, .status-rejected, .status-cancelled { background: #eef2f7; color: var(--muted); }
 .status-running { background: var(--blue-light); color: var(--blue); }
 .status-completed { background: var(--green-light); color: var(--green); }
 .status-waiting_approval { background: var(--orange-light); color: var(--orange); }

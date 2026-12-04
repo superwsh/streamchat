@@ -38,6 +38,12 @@
 
 ## 查询
 
+### POST /api/runs/{run_id}/cancel
+
+取消正在执行或等待审批的任务，返回 HTTP `200` 和任务快照。取消后的状态为
+`CANCELLED`，可通过 SSE 接收或补发 `run.cancelled`。重复取消返回当前快照。
+任务已经完成、失败或被拒绝时，返回已有终态。任务不存在时返回 `404`。
+
 ### GET /api/runs/{run_id}/events
 
 返回原任务的 SSE 历史和随后到达的新事件。传 `?after=N` 或 `Last-Event-ID: N`，
@@ -52,7 +58,7 @@
 | 字段 | 含义 |
 | --- | --- |
 | `run_id`、`user_input` | 任务标识和原始用户输入。 |
-| `status` | `RUNNING`、`WAITING_APPROVAL`、`COMPLETED`、`REJECTED` 或 `FAILED`。 |
+| `status` | `RUNNING`、`WAITING_APPROVAL`、`COMPLETED`、`REJECTED`、`FAILED` 或 `CANCELLED`。 |
 | `current_step` | 正在执行或最近执行的节点。可能为 `search`、`prompt`、`approval`、`generate_image`、`final_response`。 |
 | `search_results` | 搜索结果数组，元素含 `title`、`description`、`url`。初始值为空数组。 |
 | `prompt`、`prompt_explanation` | 当前提示词和生成说明。接受修改后，`prompt` 保存实际生图提示词。 |

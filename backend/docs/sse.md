@@ -29,6 +29,7 @@ data: {"event":"search.started","run_id":"example","timestamp":1796342400000,"da
 - 拒绝时，恢复流发送 `run.completed`，其中 `data.status` 为 `REJECTED`。
 - 执行失败时，流先保留已发出的进度，再发送 `error`、`run.failed` 并关闭。
   生图失败时，`image.started` 后直接发送这两条错误事件。
+- 显式取消任务时，服务追加 `run.cancelled` 并结束活动流。待审批阶段已经关闭的流可通过重连补发取消事件。
 
 ## 事件数据
 
@@ -46,6 +47,7 @@ data: {"event":"search.started","run_id":"example","timestamp":1796342400000,"da
 | `message.completed` | `text` 为完整回复。 |
 | `run.completed` | `status` 为 `COMPLETED` 或 `REJECTED`。 |
 | `run.failed` | `status` 为 `FAILED`，`error` 为错误摘要。 |
+| `run.cancelled` | `status` 为 `CANCELLED`。 |
 | `error` | `code`、`message`。错误码包括 `SVG_GENERATION_FAILED`、`WORKFLOW_FAILED`、`WORKFLOW_CANCELLED`。 |
 
 ## 断连与重新查询

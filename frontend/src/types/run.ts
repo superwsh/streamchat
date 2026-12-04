@@ -1,6 +1,6 @@
 import type { SearchResult } from './agent'
 
-export type ServerRunStatus = 'RUNNING' | 'WAITING_APPROVAL' | 'COMPLETED' | 'REJECTED' | 'FAILED'
+export type ServerRunStatus = 'RUNNING' | 'WAITING_APPROVAL' | 'COMPLETED' | 'REJECTED' | 'FAILED' | 'CANCELLED'
 export type RunStatus = 'IDLE' | ServerRunStatus
 export type BackendStep = 'search' | 'prompt' | 'approval' | 'generate_image' | 'final_response'
 

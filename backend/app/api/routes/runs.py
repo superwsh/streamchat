@@ -81,3 +81,11 @@ async def get_run(run_id: str, service: RunServiceDep) -> RunRecord:
         return service.get(run_id)
     except RunNotFound as error:
         raise HTTPException(404, detail="任务不存在") from error
+
+
+@router.post("/{run_id}/cancel", response_model=RunResponse)
+async def cancel_run(run_id: str, service: RunServiceDep) -> RunRecord:
+    try:
+        return await service.cancel(run_id)
+    except RunNotFound as error:
+        raise HTTPException(404, detail="任务不存在") from error

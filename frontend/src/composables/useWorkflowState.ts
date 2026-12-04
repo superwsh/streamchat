@@ -48,6 +48,14 @@ export function useWorkflowState() {
     setStep('final', 'SKIPPED', '任务已结束')
   }
 
+  function skipAfterCancellation(at: Date) {
+    for (const step of steps.value) {
+      if (step.status === 'PENDING' || step.status === 'RUNNING' || step.status === 'WAITING_APPROVAL') {
+        setStep(step.id, 'SKIPPED', '任务已取消', at)
+      }
+    }
+  }
+
   function setImage(payload: ImagePayload) {
     generatedImage.value = toGeneratedImage(payload)
     if (prompt.value) prompt.value = { ...prompt.value, text: payload.prompt }
@@ -112,6 +120,10 @@ export function useWorkflowState() {
         error.value = event.data.error
         setStep(currentStep.value, 'FAILED', event.data.error, at)
         break
+      case 'run.cancelled':
+        status.value = 'CANCELLED'
+        skipAfterCancellation(at)
+        break
     }
   }
 
@@ -158,6 +170,8 @@ export function useWorkflowState() {
       setStep('confirm', 'WAITING_APPROVAL', '确认后继续生成图像', at)
     } else if (snapshot.status === 'REJECTED') {
       skipAfterRejection(at)
+    } else if (snapshot.status === 'CANCELLED') {
+      skipAfterCancellation(at)
     }
   }
 

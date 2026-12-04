@@ -30,5 +30,6 @@ export const RUN_LABELS: Record<RunStatus, string> = {
   WAITING_APPROVAL: '待确认',
   COMPLETED: '已完成',
   REJECTED: '已结束',
+  CANCELLED: '已取消',
   FAILED: '失败',
 }

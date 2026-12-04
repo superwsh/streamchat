@@ -14,6 +14,7 @@ interface EventData {
   'message.completed': { text: string }
   'run.completed': { status: 'COMPLETED' | 'REJECTED' }
   'run.failed': { status: 'FAILED'; error: string }
+  'run.cancelled': { status: 'CANCELLED' }
   error: { code: string; message: string }
 }
 
