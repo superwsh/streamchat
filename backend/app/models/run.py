@@ -10,7 +10,7 @@ from app.core.enums import ApprovalDecision, RunStatus
 _INVALID_XML = re.compile(r"[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
 
-def _validate_text(value: str) -> str:
+def validate_text(value: str) -> str:
     if not value.strip():
         raise ValueError("文本不能为空")
     if _INVALID_XML.search(value):
@@ -18,7 +18,7 @@ def _validate_text(value: str) -> str:
     return value
 
 
-NonBlankText = Annotated[str, AfterValidator(_validate_text)]
+NonBlankText = Annotated[str, AfterValidator(validate_text)]
 
 
 class RunInput(BaseModel):
@@ -67,6 +67,7 @@ class RunRecord:
     prompt: str | None = None
     prompt_explanation: str | None = None
     approval_id: str | None = None
+    interrupt_id: str | None = None
     approval_decision: ApprovalDecision | None = None
     generated_image: GeneratedImage | None = None
     final_response: str | None = None

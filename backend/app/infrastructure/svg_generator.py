@@ -1,13 +1,15 @@
 import logging
+from _thread import LockType
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from textwrap import wrap
 from threading import Lock
 from time import sleep
 from uuid import NAMESPACE_URL, uuid5
+from weakref import WeakValueDictionary
 from xml.etree import ElementTree as ET
 
-from app.models.run import GeneratedImage
+from app.models.run import GeneratedImage, validate_text
 
 _SVG_NS = "http://www.w3.org/2000/svg"
 logger = logging.getLogger(__name__)
@@ -17,22 +19,34 @@ class SvgGenerator:
     def __init__(self, output_dir: Path, *, delay: float) -> None:
         self.output_dir = output_dir.resolve()
         self.delay = delay
-        self._lock = Lock()
+        self._locks_guard = Lock()
+        self._image_locks: WeakValueDictionary[str, LockType] = WeakValueDictionary()
 
     def generate(self, run_id: str, prompt: str) -> GeneratedImage:
+        validate_text(prompt)
         image_id = uuid5(NAMESPACE_URL, f"streamchat:image:{run_id}").hex
         path = self.output_dir / f"{image_id}.svg"
 
+        with self._locks_guard:
+            lock = self._image_locks.get(image_id)
+            if lock is None:
+                lock = Lock()
+                self._image_locks[image_id] = lock
+
         # 复用本次运行已写入的文件，覆盖文件写入后、checkpoint 提交前的重试。
-        with self._lock:
+        with lock:
+            if path.is_symlink():
+                raise OSError("生图文件不能是符号链接")
             if path.exists():
                 svg = ET.parse(path).getroot()
-                if svg.findtext(f"{{{_SVG_NS}}}desc") != prompt:
+                if svg.tag != f"{{{_SVG_NS}}}svg" or svg.findtext(f"{{{_SVG_NS}}}desc") != prompt:
                     raise OSError("运行任务已存在使用其他提示词的 SVG")
                 try:
                     width, height = int(svg.attrib["width"]), int(svg.attrib["height"])
                 except (KeyError, ValueError) as error:
                     raise OSError("已保存的 SVG 缺少有效尺寸") from error
+                if width <= 0 or height <= 0:
+                    raise OSError("已保存的 SVG 缺少有效尺寸")
             else:
                 logger.info("开始模拟生图 run_id=%s image_id=%s", run_id, image_id)
                 sleep(self.delay)

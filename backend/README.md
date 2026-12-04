@@ -5,7 +5,6 @@
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[test]"
-.\.venv\Scripts\python.exe -m pytest
 ```
 
 ## 启动 HTTP 服务
@@ -14,50 +13,22 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-任务记录和 LangGraph 检查点保存在服务进程内。请使用单个 Uvicorn worker，
-并在同一服务实例上提交审批。浏览器关闭 SSE 连接后，已经接受的操作继续执行，
-可通过查询接口获取当前状态。
+任务记录和 LangGraph 检查点保存在服务进程内。使用单个 Uvicorn 服务进程，
+并在同一服务实例上提交审批。浏览器关闭 SSE 连接后，服务继续执行已接受的操作，
+可用任务 ID 查询状态。服务重启后，已有 SVG 文件仍在输出目录，任务记录和待审批检查点随进程结束而清除。
 
-| 方法和路径 | 响应 |
-| --- | --- |
-| `POST /api/runs` | 接收 `{"message":"未来科技城市"}`，返回 SSE，暂停时以 `approval.required` 结束本次响应。 |
-| `POST /api/runs/{run_id}/resume` | 接收 `{"decision":"approve"}`、`{"decision":"edit_approve","edited_prompt":"雨中的未来城市"}` 或 `{"decision":"reject"}`，返回 SSE。 |
-| `GET /api/runs/{run_id}` | 返回状态、当前节点、搜索结果、提示词、审批、图片和最终回复。 |
-| `GET /api/images/{image_id}.svg` | 返回 `image/svg+xml` 文件。 |
-| `GET /health` | 返回 `{"status":"ok"}`。 |
+## 接口与测试
 
-请求体验证失败返回 HTTP `422`。找不到任务或图片返回 `404`。审批正在执行、
-任务已结束或尚未进入审批节点时，恢复请求返回 `409`。已经开始的流通过
-`error` 和 `run.failed` 报告执行错误。
+- [API 文档](docs/api.md)包含请求参数、查询字段、状态和错误码。
+- [SSE 协议](docs/sse.md)包含事件顺序、数据结构、心跳和断连后的查询流程。
 
-## SSE 协议
+运行全部测试。真实 HTTP 测试会在本机回环地址启动 Uvicorn，并通过 HTTPX 读取 SSE。
 
-每条业务事件使用以下格式，`timestamp` 为 Unix 毫秒时间戳。空行标记事件结束，
-空闲连接每 15 秒发送一条 `: heartbeat` 注释。
-
-```text
-event: search.started
-data: {"event":"search.started","run_id":"example","timestamp":1796342400000,"data":{}}
-
+```powershell
+.\.venv\Scripts\python.exe -m pytest -vv
 ```
 
-| 事件 | `data` 字段 |
-| --- | --- |
-| `run.started` | `status` |
-| `search.started` | 空对象 |
-| `search.completed` | `search_results` |
-| `prompt.generated` | `prompt`、`explanation` |
-| `approval.required` | `approval_id`、`prompt`、`explanation` |
-| `image.started` | 空对象 |
-| `image.completed` | `image_id`、`image_url`、`prompt`、`mime_type`、`width`、`height` |
-| `message.started` | 空对象 |
-| `message.delta` | `delta` |
-| `message.completed` | `text` |
-| `run.completed` | `status`，值为 `COMPLETED` 或 `REJECTED` |
-| `run.failed` | `status`、`error` |
-| `error` | `code`、`message` |
-
-### 浏览器联调
+## 浏览器联调
 
 默认允许本地 Vite 开发页从 `http://localhost:5173` 或 `http://127.0.0.1:5173`
 跨域访问。其他站点在服务进程中设置逗号分隔的 `STREAMCHAT_CORS_ORIGINS`。
@@ -142,7 +113,8 @@ print(resumed.value["generated_image"]["image_url"])
 `approve` 使用当前提示词。`edit_approve` 需要提供非空的 `edited_prompt`。
 `reject` 将任务状态置为 `REJECTED` 并直接结束。暂停时可以通过
 `graph.get_state(config)` 查看 `WAITING_APPROVAL` 状态。检查点保存在当前图的
-`InMemorySaver` 中。
+`InMemorySaver` 中。恢复时 LangGraph 从 Approval 节点开头执行，Search 和 Prompt
+已在此前的 checkpoint 中。HTTP 服务使用该 checkpoint 的中断 ID 定向恢复。
 
 模拟搜索和生图默认分别耗时 1.5 秒和 4 秒。SVG 默认写入 `storage/generated`，
 Python 调用结果中的 `image_url` 是本地文件 URI。可通过 `build_graph(output_dir=...)` 或

@@ -47,7 +47,9 @@ def test_approval_flow(workflow, tmp_path, decision):
         expected_prompt = '雨中的未来科技城市 <青色> & "暖光"\r\n倒影'
         resume["edited_prompt"] = expected_prompt
 
-    resumed = graph.invoke(Command(resume=resume), config=config, version="v2")
+    resumed = graph.invoke(
+        Command(resume={snapshot.interrupts[0].id: resume}), config=config, version="v2"
+    )
     result = resumed.value
 
     assert not resumed.interrupts

@@ -23,7 +23,7 @@ class RunRepository:
     def claim_resume(self, run_id: str) -> RunRecord:
         with self._lock:
             run = self._find(run_id)
-            if run.status != "WAITING_APPROVAL":
+            if run.status != "WAITING_APPROVAL" or run.interrupt_id is None:
                 raise RunNotAwaitingApproval(run.status)
             return self._save(run, status="RUNNING")
 

@@ -1,0 +1,166 @@
+import json
+import socket
+from itertools import count
+from threading import Event, Thread
+from time import monotonic, sleep
+
+import httpx
+import pytest
+import uvicorn
+
+from app.api.routes import runs
+from app.infrastructure import svg_generator
+from app.main import create_app
+
+
+@pytest.fixture
+def live_client(tmp_path):
+    app = create_app(tmp_path, search_delay=0, image_delay=0)
+    server = uvicorn.Server(uvicorn.Config(app, log_level="error", ws="none"))
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        host, port = listener.getsockname()
+        thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        try:
+            deadline = monotonic() + 8
+            while not server.started and thread.is_alive() and monotonic() < deadline:
+                sleep(0.01)
+            assert server.started, "Uvicorn did not start"
+            with httpx.Client(base_url=f"http://{host}:{port}", timeout=8, trust_env=False) as client:
+                yield client
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+            assert not thread.is_alive(), "Uvicorn did not stop"
+
+
+def frames(response):
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-cache"
+    assert response.headers["x-accel-buffering"] == "no"
+    lines = []
+    for line in response.iter_lines():
+        if line:
+            lines.append(line)
+        elif lines:
+            if lines == [": heartbeat"]:
+                yield lines[0]
+            else:
+                event, data = lines
+                payload = json.loads(data.removeprefix("data: "))
+                assert event == f"event: {payload['event']}"
+                assert set(payload) == {"event", "run_id", "timestamp", "data"}
+                yield payload
+            lines.clear()
+    assert not lines, "SSE connection closed with an incomplete frame"
+
+
+def create_run(client, message):
+    with client.stream("POST", "/api/runs", json={"message": message}) as response:
+        events = [frame for frame in frames(response) if isinstance(frame, dict)]
+    assert [event["event"] for event in events] == [
+        "run.started", "search.started", "search.completed", "prompt.generated", "approval.required"
+    ]
+    run_id = events[0]["run_id"]
+    assert all(event["run_id"] == run_id for event in events)
+    return run_id, events[-1]["data"]
+
+
+@pytest.mark.parametrize("decision", ["approve", "edit_approve", "reject", "svg_failure"])
+def test_sse_event_order_over_real_http(live_client, monkeypatch, decision):
+    if decision == "svg_failure":
+        def fail_write(*_):
+            raise OSError("private output path")
+
+        monkeypatch.setattr(svg_generator.SvgGenerator, "_write_svg", fail_write)
+
+    run_id, approval = create_run(live_client, "未来城市 🏙️")
+    url = f"/api/runs/{run_id}"
+    waiting = live_client.get(url).json()
+    assert waiting["status"] == "WAITING_APPROVAL"
+    assert waiting["approval_id"] == approval["approval_id"]
+    expected_prompt = approval["prompt"]
+    body = {"decision": "approve" if decision == "svg_failure" else decision}
+    if decision == "edit_approve":
+        expected_prompt = "雨 <霓虹> & 倒影\r\n🏙️"
+        body["edited_prompt"] = expected_prompt
+
+    with live_client.stream("POST", f"{url}/resume", json=body) as response:
+        events = [frame for frame in frames(response) if isinstance(frame, dict)]
+
+    names = [event["event"] for event in events]
+    assert all(event["run_id"] == run_id for event in events)
+    run = live_client.get(url).json()
+    assert events[-1]["data"]["status"] == run["status"]
+    if decision == "reject":
+        assert names == ["run.completed"]
+        assert run["status"] == "REJECTED"
+        assert run["generated_image"] is None
+    elif decision == "svg_failure":
+        assert names == ["image.started", "error", "run.failed"]
+        assert run["status"] == "FAILED"
+        assert events[1]["data"]["code"] == "SVG_GENERATION_FAILED"
+        assert "private output path" not in str(events)
+    else:
+        assert names[:3] == ["image.started", "image.completed", "message.started"]
+        assert len(names[3:-2]) > 1
+        assert set(names[3:-2]) == {"message.delta"}
+        assert names[-2:] == ["message.completed", "run.completed"]
+        assert run["status"] == "COMPLETED"
+        assert run["generated_image"] == events[1]["data"]
+        assert run["generated_image"]["prompt"] == expected_prompt
+        assert run["final_response"] == events[-2]["data"]["text"]
+        assert run["final_response"] == "".join(event["data"]["delta"] for event in events[3:-2])
+    assert live_client.post(f"{url}/resume", json=body).status_code == 409
+
+
+def test_disconnect_during_resume_and_parallel_image_over_real_http(live_client, tmp_path, monkeypatch):
+    delay_calls = count()
+    first_rendering = Event()
+    release_first = Event()
+
+    def hold_first_image(_delay):
+        if next(delay_calls) == 0:
+            first_rendering.set()
+            assert release_first.wait(10)
+
+    monkeypatch.setattr(svg_generator, "sleep", hold_first_image)
+    monkeypatch.setattr(runs, "_HEARTBEAT_SECONDS", 0.2)
+    first, _ = create_run(live_client, "第一张图")
+    second, _ = create_run(live_client, "第二张图")
+    resume = {"decision": "approve"}
+
+    try:
+        with live_client.stream("POST", f"/api/runs/{first}/resume", json=resume) as response:
+            stream = frames(response)
+            first_event = next(frame for frame in stream if isinstance(frame, dict))
+            assert first_event["event"] == "image.started"
+            assert first_rendering.wait(5)
+            assert next(stream) == ": heartbeat"
+            assert live_client.get("/health").json() == {"status": "ok"}
+            duplicate = live_client.post(f"/api/runs/{first}/resume", json={"decision": "reject"})
+            assert duplicate.status_code == 409
+            assert duplicate.json()["detail"]["status"] == "RUNNING"
+
+        with live_client.stream("POST", f"/api/runs/{second}/resume", json=resume) as response:
+            second_events = [frame for frame in frames(response) if isinstance(frame, dict)]
+        assert second_events[-1]["data"]["status"] == "COMPLETED"
+        first_snapshot = live_client.get(f"/api/runs/{first}").json()
+        assert first_snapshot["status"] == "RUNNING"
+        assert first_snapshot["current_step"] == "generate_image"
+        assert first_snapshot["generated_image"] is None
+    finally:
+        release_first.set()
+
+    deadline = monotonic() + 8
+    while monotonic() < deadline:
+        first_snapshot = live_client.get(f"/api/runs/{first}").json()
+        if first_snapshot["status"] != "RUNNING":
+            break
+        sleep(0.02)
+    assert first_snapshot["status"] == "COMPLETED"
+    assert live_client.get(first_snapshot["generated_image"]["image_url"]).status_code == 200
+    assert next(delay_calls) == 2
+    assert len(list(tmp_path.glob("*.svg"))) == 2

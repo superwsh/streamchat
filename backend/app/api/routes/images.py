@@ -7,7 +7,7 @@ router = APIRouter(prefix="/api/images", tags=["images"])
 
 
 @router.get("/{image_id}.svg", response_class=FileResponse)
-async def get_image(image_id: str, service: RunServiceDep) -> FileResponse:
+def get_image(image_id: str, service: RunServiceDep) -> FileResponse:
     path = service.image_path(image_id)
     if path is None:
         raise HTTPException(404, detail="图片不存在")

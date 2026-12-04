@@ -141,6 +141,32 @@ def test_errors_before_streaming_and_health(client):
 
 
 @pytest.mark.parametrize(
+    "body",
+    [
+        br'{"message":"\ud800"}',
+        br'{"message":NaN}',
+        br'{"message":"test","\ud800":1}',
+    ],
+)
+def test_invalid_json_values_return_422_without_echoing_input(client, body):
+    response = client.post("/api/runs", content=body, headers={"Content-Type": "application/json"})
+    assert response.status_code == 422
+    (error,) = response.json()["detail"]
+    assert set(error) == {"loc", "msg", "type"}
+
+
+def test_invalid_unicode_approval_does_not_claim_run(client):
+    run_id, _ = create_run(client)
+    response = client.post(
+        f"/api/runs/{run_id}/resume",
+        content=br'{"decision":"edit_approve","edited_prompt":"\ud800"}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422
+    assert client.get(f"/api/runs/{run_id}").json()["status"] == "WAITING_APPROVAL"
+
+
+@pytest.mark.parametrize(
     ("error_type", "code"),
     [(OSError, "SVG_GENERATION_FAILED"), (RuntimeError, "WORKFLOW_FAILED")],
 )
