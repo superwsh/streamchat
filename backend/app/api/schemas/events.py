@@ -6,4 +6,4 @@ from app.models.event import BusinessEvent
 
 def encode_sse(event: BusinessEvent) -> str:
     data = json.dumps(asdict(event), ensure_ascii=False, separators=(",", ":"))
-    return f"event: {event.event}\ndata: {data}\n\n"
+    return f"id: {event.seq}\nevent: {event.event}\ndata: {data}\n\n"

@@ -11,6 +11,7 @@ import uvicorn
 from app.api.routes import runs
 from app.infrastructure import svg_generator
 from app.main import create_app
+from app.workflow import nodes
 
 
 @pytest.fixture
@@ -48,10 +49,11 @@ def frames(response):
             if lines == [": heartbeat"]:
                 yield lines[0]
             else:
-                event, data = lines
+                event_id, event, data = lines
                 payload = json.loads(data.removeprefix("data: "))
                 assert event == f"event: {payload['event']}"
-                assert set(payload) == {"event", "run_id", "timestamp", "data"}
+                assert set(payload) == {"event", "run_id", "timestamp", "data", "seq"}
+                assert event_id == f"id: {payload['seq']}"
                 yield payload
             lines.clear()
     assert not lines, "SSE connection closed with an incomplete frame"
@@ -176,3 +178,49 @@ def test_disconnect_during_resume_and_parallel_image_over_real_http(live_client,
     assert live_client.get(first_snapshot["generated_image"]["image_url"]).status_code == 200
     assert next(delay_calls) == 2
     assert len(list(tmp_path.glob("*.svg"))) == 2
+    with live_client.stream("GET", f"/api/runs/{first}/events?after={first_event['seq']}") as response:
+        replay = list(frames(response))
+    assert replay[0]["event"] == "image.completed"
+    assert replay[-1]["event"] == "run.completed"
+    assert [event["seq"] for event in replay] == list(range(first_event["seq"] + 1, replay[-1]["seq"] + 1))
+
+
+def test_reconnect_replays_then_follows_live_events(live_client, monkeypatch):
+    release = Event()
+
+    def hold_search(_):
+        assert release.wait(8)
+
+    monkeypatch.setattr(nodes, "sleep", hold_search)
+    try:
+        with live_client.stream("POST", "/api/runs", json={"message": "replay test"}) as response:
+            started = next(frames(response))
+        assert started["seq"] == 1
+        run_id = started["run_id"]
+        path = f"/api/runs/{run_id}"
+
+        with live_client.stream("GET", f"{path}/events", headers={"Last-Event-ID": "1"}) as response:
+            replay = frames(response)
+            search = next(replay)
+            assert (search["seq"], search["event"]) == (2, "search.started")
+            assert live_client.get(path).json()["status"] == "RUNNING"
+            release.set()
+            tail = list(replay)
+
+        assert [event["event"] for event in tail] == [
+            "search.completed", "prompt.generated", "approval.required",
+        ]
+        assert [event["seq"] for event in tail] == [3, 4, 5]
+        before = live_client.get(path).json()
+        assert before["status"] == "WAITING_APPROVAL"
+        assert live_client.get(f"{path}/events?after=5").text == ""
+        resumed = live_client.post(f"{path}/resume", json={"decision": "reject"})
+        (rejected,) = list(frames(resumed))
+        assert (rejected["seq"], rejected["data"]["status"]) == (6, "REJECTED")
+        replayed = live_client.get(f"{path}/events?after=4")
+        assert list(frames(replayed)) == [tail[-1], rejected]
+        assert live_client.get(f"{path}/events?after=7").status_code == 409
+        assert live_client.get(f"{path}/events?after=-1").status_code == 422
+        assert live_client.get("/api/runs/missing/events").status_code == 404
+    finally:
+        release.set()

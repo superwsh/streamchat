@@ -7,13 +7,15 @@
 ## 帧格式
 
 ```text
+id: 2
 event: search.started
-data: {"event":"search.started","run_id":"example","timestamp":1796342400000,"data":{}}
+data: {"event":"search.started","run_id":"example","timestamp":1796342400000,"data":{},"seq":2}
 
 ```
 
-每条业务帧由事件名、单行 JSON 和一个空行组成。JSON 包含 `event`、`run_id`、
-`timestamp` 和 `data`。事件名与 `event:` 行一致，时间戳是 Unix 毫秒。
+每条业务帧包含 `id:`、`event:`、单行 JSON 和一个空行。JSON 包含 `event`、`run_id`、
+`timestamp`、`data` 和 `seq`。时间戳是 Unix 毫秒。`id:` 与 `seq` 相同，
+同一任务从 1 连续编号，提交审批后继续沿用已有序号。
 客户端按接收顺序处理。网络块可能包含多个帧或半个 UTF-8 字符，浏览器可以通过
 `TextDecoderStream` 增量解码，并以空行切分帧。空闲 15 秒时，服务发送
 `: heartbeat\n\n`，客户端可跳过此注释帧。
@@ -52,6 +54,17 @@ data: {"event":"search.started","run_id":"example","timestamp":1796342400000,"da
 调用 `GET /api/runs/{run_id}` 重新读取快照。若查询到 `WAITING_APPROVAL`，
 可提交审批。若查询到 `RUNNING`，可继续查询。终态快照包含当时的图片、回复或错误。
 
-每条流对应一次 POST 操作，服务通过任务快照提供断连后的状态恢复。重新 POST
-创建任务会分配新的 `run_id`，已接受的审批再次提交会返回 HTTP `409`。
-在收到 `run.started` 前断连的客户端可能尚未取得任务 ID。
+用最后一条已处理业务事件的 `seq` 重新订阅原任务。
+
+```http
+GET /api/runs/{run_id}/events?after=12
+```
+
+此请求从序号 13 开始补发，补完历史后接收新事件。可用 `Last-Event-ID: 12` 表达同一游标，
+请求头优先于查询参数。省略游标或传 0 可读取完整历史。心跳注释没有序号，补发事件保留
+原序号和时间戳。客户端应在成功处理事件后保存该任务的最新序号。
+
+重连流在所订阅的执行阶段到达审批或终态时关闭。阶段已结束时，服务发完剩余历史即关闭，
+游标已在该阶段末尾时返回空流。审批依然使用 `POST /api/runs/{run_id}/resume`。
+补发历史保存在当前服务进程内，与任务快照和 checkpoint 同生命周期。在收到
+`run.started` 前断连的客户端可能尚未取得任务 ID。

@@ -13,9 +13,10 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-任务记录和 LangGraph 检查点保存在服务进程内。使用单个 Uvicorn 服务进程，
+任务记录、SSE 事件历史和 LangGraph 检查点保存在服务进程内。使用单个 Uvicorn 服务进程，
 并在同一服务实例上提交审批。浏览器关闭 SSE 连接后，服务继续执行已接受的操作，
-可用任务 ID 查询状态。服务重启后，已有 SVG 文件仍在输出目录，任务记录和待审批检查点随进程结束而清除。
+可用任务 ID 查询状态或按 `seq` 补发。服务重启后，已有 SVG 文件仍在输出目录，
+任务记录、事件历史和待审批检查点随进程结束而清除。
 
 ## 接口与测试
 
@@ -77,6 +78,9 @@ await postRunStream(apiBase, "/api/runs", { message: "未来科技城市" }, (ev
 // 用户确认后，用同一个 run_id 发起新的 POST 流。
 await postRunStream(apiBase, `/api/runs/${runId}/resume`, { decision: "approve" }, console.log);
 ```
+
+断线时保存已处理的最后一个 `seq`，使用 `GET /api/runs/{run_id}/events?after={seq}`
+重连。补发和实时事件使用同一种帧格式。
 
 ## 直接调用 Python 工作流
 

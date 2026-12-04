@@ -42,10 +42,12 @@ def test_service_snapshot_matches_checkpoint_at_approval_and_completion(tmp_path
         graph = build_graph(tmp_path, search_delay=0, image_delay=0)
         service = RunService(graph, tmp_path)
         initial = service.start("未来城市")
-        started = await initial.get()
+        started = await initial.next_event(0)
         run_id = started.run_id
+        cursor = started.seq
 
-        while (event := await initial.get()) is not None:
+        while (event := await initial.next_event(cursor)) is not None:
+            cursor = event.seq
             if event.event == "approval.required":
                 break
         else:
@@ -59,7 +61,9 @@ def test_service_snapshot_matches_checkpoint_at_approval_and_completion(tmp_path
         assert waiting.prompt == checkpoint.values["prompt"] == event.data["prompt"]
 
         resumed = service.resume(run_id, ApprovalInput(decision="approve"))
-        while (event := await resumed.get()) is not None:
+        cursor = resumed.start_after
+        while (event := await resumed.next_event(cursor)) is not None:
+            cursor = event.seq
             if event.event == "run.completed":
                 completed = service.get(run_id)
                 checkpoint = await graph.aget_state(config)
@@ -88,13 +92,16 @@ def test_cancelled_execution_closes_stream_and_marks_run_failed(tmp_path):
     async def scenario():
         service = RunService(PausedGraph(), tmp_path)
         events = service.start("未来城市")
-        started = await events.get()
-        assert (await events.get()).event == "search.started"
+        started = await events.next_event(0)
+        search = await events.next_event(started.seq)
+        assert search.event == "search.started"
 
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(service.close(), timeout=0.02)
 
-        error, failed, end = await events.get(), await events.get(), await events.get()
+        error = await events.next_event(search.seq)
+        failed = await events.next_event(error.seq)
+        end = await events.next_event(failed.seq)
         assert error.event == "error"
         assert error.data["code"] == "WORKFLOW_CANCELLED"
         assert failed.event == "run.failed"

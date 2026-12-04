@@ -8,7 +8,9 @@ from uuid import uuid4
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
+from app.core.exceptions import RunNotFound
 from app.infrastructure import event_adapter
+from app.infrastructure.event_store import RunEventStream
 from app.infrastructure.run_repository import RunRepository
 from app.models.event import BusinessEvent
 from app.models.run import ApprovalInput, RunRecord
@@ -16,7 +18,6 @@ from app.workflow.state import AgentState, RunFields
 
 logger = logging.getLogger(__name__)
 
-EventQueue = asyncio.Queue[BusinessEvent | None]
 _MESSAGE_DELTA_INTERVAL = 0.06
 
 
@@ -25,21 +26,30 @@ class RunService:
         self._graph = graph
         self._output_dir = output_dir.resolve()
         self._repository = RunRepository()
+        self._streams: dict[str, RunEventStream] = {}
         self._tasks: set[asyncio.Task[None]] = set()
 
-    def start(self, message: str) -> EventQueue:
+    def start(self, message: str) -> RunEventStream:
         run = RunRecord.create(uuid4().hex, uuid4().hex, message)
         self._repository.add(run)
-        events: EventQueue = asyncio.Queue()
-        events.put_nowait(BusinessEvent.create("run.started", run.run_id, status=run.status))
+        events = RunEventStream()
+        self._streams[run.run_id] = events
+        events.publish(BusinessEvent.create("run.started", run.run_id, status=run.status))
         self._launch(run, {"run_id": run.run_id, "user_input": run.user_input}, events)
         return events
 
-    def resume(self, run_id: str, approval: ApprovalInput) -> EventQueue:
+    def resume(self, run_id: str, approval: ApprovalInput) -> RunEventStream:
         run = self._repository.claim_resume(run_id)
-        events: EventQueue = asyncio.Queue()
+        events = self.events(run_id).next_phase()
+        self._streams[run_id] = events
         self._launch(run, Command(resume={run.interrupt_id: approval.model_dump()}), events)
         return events
+
+    def events(self, run_id: str) -> RunEventStream:
+        stream = self._streams.get(run_id)
+        if stream is None:
+            raise RunNotFound(run_id)
+        return stream
 
     def get(self, run_id: str) -> RunRecord:
         return self._repository.get(run_id)
@@ -53,14 +63,14 @@ class RunService:
     async def close(self) -> None:
         await asyncio.gather(*self._tasks, return_exceptions=True)
 
-    def _launch(self, run: RunRecord, graph_input: RunFields | Command, events: EventQueue) -> None:
+    def _launch(self, run: RunRecord, graph_input: RunFields | Command, events: RunEventStream) -> None:
         # 客户端断开只结束 SSE 订阅，已接受的工作由应用继续完成。
         task = asyncio.create_task(self._execute(run, graph_input, events))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
     async def _execute(
-        self, run: RunRecord, graph_input: RunFields | Command, events: EventQueue
+        self, run: RunRecord, graph_input: RunFields | Command, events: RunEventStream
     ) -> None:
         run_id = run.run_id
         config = {"configurable": {"thread_id": run.thread_id}}
@@ -76,7 +86,7 @@ class RunService:
                     node = chunk["data"]["name"]
                     self._repository.update(run_id, current_step=node)
                     if event := event_adapter.node_started(run_id, node):
-                        events.put_nowait(event)
+                        events.publish(event)
                 elif chunk["type"] == "updates":
                     for node, update in chunk["data"].items():
                         if node.startswith("__"):
@@ -87,7 +97,7 @@ class RunService:
                         if fields:
                             self._repository.update(run_id, **fields)
                         if event := event_adapter.node_updated(run_id, node, update):
-                            events.put_nowait(event)
+                            events.publish(event)
 
             snapshot = await self._graph.aget_state(config)
             state = snapshot.values
@@ -108,21 +118,21 @@ class RunService:
                     interrupt_id=pending.id,
                     **fields,
                 )
-                events.put_nowait(BusinessEvent.create("approval.required", run_id, **payload))
+                events.publish(BusinessEvent.create("approval.required", run_id, **payload))
             elif state["status"] == "FAILED":
                 self._fail(run_id, events, "SVG_GENERATION_FAILED", state["error"], **fields)
             elif state["status"] in ("COMPLETED", "REJECTED"):
                 status = state["status"]
                 if status == "COMPLETED":
                     for delta in event_adapter.message_deltas(run_id, state["final_response"]):
-                        events.put_nowait(delta)
+                        events.publish(delta)
                         await asyncio.sleep(_MESSAGE_DELTA_INTERVAL)
                 self._repository.update(run_id, status=status, **fields)
                 if status == "COMPLETED":
-                    events.put_nowait(BusinessEvent.create(
+                    events.publish(BusinessEvent.create(
                         "message.completed", run_id, text=state["final_response"]
                     ))
-                events.put_nowait(BusinessEvent.create("run.completed", run_id, status=status))
+                events.publish(BusinessEvent.create("run.completed", run_id, status=status))
             else:
                 raise RuntimeError("工作流结束时未返回审批中断或终态")
         except asyncio.CancelledError:
@@ -132,7 +142,7 @@ class RunService:
             logger.exception("工作流执行失败 run_id=%s", run_id)
             self._fail(run_id, events, "WORKFLOW_FAILED", "工作流执行失败")
         finally:
-            events.put_nowait(None)
+            events.close()
 
     @staticmethod
     def _progress_fields(state: AgentState) -> dict[str, Any]:
@@ -143,8 +153,8 @@ class RunService:
         return fields
 
     def _fail(
-        self, run_id: str, events: EventQueue, code: str, message: str, **fields: Any
+        self, run_id: str, events: RunEventStream, code: str, message: str, **fields: Any
     ) -> None:
         self._repository.update(run_id, status="FAILED", error=message, **fields)
-        events.put_nowait(BusinessEvent.create("error", run_id, code=code, message=message))
-        events.put_nowait(BusinessEvent.create("run.failed", run_id, status="FAILED", error=message))
+        events.publish(BusinessEvent.create("error", run_id, code=code, message=message))
+        events.publish(BusinessEvent.create("run.failed", run_id, status="FAILED", error=message))

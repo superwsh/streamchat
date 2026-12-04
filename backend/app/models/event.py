@@ -25,6 +25,7 @@ class BusinessEvent:
     run_id: str
     timestamp: int
     data: dict[str, object]
+    seq: int = 0
 
     @classmethod
     def create(cls, event: EventName, run_id: str, **data: object) -> "BusinessEvent":

@@ -31,11 +31,12 @@ def parse_events(response):
     for frame in response.text.removesuffix("\n\n").split("\n\n"):
         if frame.startswith(":"):
             continue
-        event_line, data_line = frame.splitlines()
+        id_line, event_line, data_line = frame.splitlines()
         assert event_line.startswith("event: ")
         assert data_line.startswith("data: ")
         payload = json.loads(data_line.removeprefix("data: "))
-        assert set(payload) == {"event", "run_id", "timestamp", "data"}
+        assert set(payload) == {"event", "run_id", "timestamp", "data", "seq"}
+        assert id_line == f"id: {payload['seq']}"
         assert payload["event"] == event_line.removeprefix("event: ")
         assert isinstance(payload["timestamp"], int) and payload["timestamp"] > 0
         assert isinstance(payload["data"], dict)
@@ -269,11 +270,12 @@ def test_first_frames_heartbeat_and_disconnect(tmp_path, monkeypatch):
                 async with asyncio.timeout(5):
                     assert (await outbound.get())["status"] == 200
                     start_frame = (await outbound.get())["body"].decode()
-                    run_id = json.loads(start_frame.splitlines()[1].removeprefix("data: "))["run_id"]
+                    data_line = next(line for line in start_frame.splitlines() if line.startswith("data: "))
+                    run_id = json.loads(data_line.removeprefix("data: "))["run_id"]
                     frames = set()
                     while not ({"event: search.started", ": heartbeat"} <= frames):
                         chunk = (await outbound.get())["body"].decode()
-                        frames.add(chunk.splitlines()[0])
+                        frames.update(chunk.splitlines())
                     inbound.put_nowait({"type": "http.disconnect"})
                     await request
             finally:

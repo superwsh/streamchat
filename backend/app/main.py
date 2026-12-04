@@ -48,7 +48,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=cors_origins(),
         allow_methods=["GET", "POST"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "Last-Event-ID"],
     )
     application.include_router(router)
     return application
